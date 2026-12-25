@@ -32,6 +32,8 @@ data class MainUiState(
     val isIgnoringBatteryOptimizations: Boolean = true,
     val supportsAccessibilityCapture: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
     val compatibilityMediaProjection: Boolean = false,
+    val restrictToSelectedApps: Boolean = false,
+    val allowedPackages: Set<String> = emptySet(),
     val sourceLanguage: SourceLanguage = SourceLanguage.JAPANESE,
     val ocrEngineMode: OcrEngineMode = OcrEngineMode.FAST_MLKIT,
     val allModelStates: Map<SourceLanguage, ModelDownloadState> = emptyMap(),
@@ -83,6 +85,8 @@ sealed interface MainUiEvent {
     data class ChangeTopCrop(val percent: Int) : MainUiEvent
     data class ChangeBottomCrop(val percent: Int) : MainUiEvent
     data class ToggleCompatibilityCapture(val enabled: Boolean) : MainUiEvent
+    data class ToggleRestrictToSelectedApps(val enabled: Boolean) : MainUiEvent
+    data class ToggleAllowedPackage(val packageName: String) : MainUiEvent
     data object CheckForUpdates : MainUiEvent
     data class OpenDownloadUrl(val url: String) : MainUiEvent
     data object ToggleLiveTranslate : MainUiEvent

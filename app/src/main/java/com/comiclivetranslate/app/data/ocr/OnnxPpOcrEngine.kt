@@ -130,6 +130,7 @@ class OnnxPpOcrEngine(
                 mapH = mapH,
                 origW = origW,
                 origH = origH,
+                unclipScale = OnnxOcrPostProcessor.DEFAULT_UNCLIP_SCALE,
             )
         } catch (e: Exception) {
             Log.w(TAG, "ONNX det failed: ${e.message}")
@@ -147,8 +148,9 @@ class OnnxPpOcrEngine(
         source: Bitmap,
         box: OcrDetectedBox,
     ): OcrDetectedBox? {
+        // Crop strictly from full-resolution source bitmap (never from the downscaled detector image)
         val padX = max(8, (box.height * 0.18f).roundToInt())
-        val padY = max(4, (box.height * 0.10f).roundToInt())
+        val padY = max(4, (box.height * 0.12f).roundToInt())
         val left = (box.left - padX).coerceIn(0, source.width - 1)
         val top = (box.top - padY).coerceIn(0, source.height - 1)
         val right = (box.right + padX).coerceIn(left + 1, source.width)
@@ -167,17 +169,19 @@ class OnnxPpOcrEngine(
             val aspect = cropW.toFloat() / cropH.toFloat()
             val targetH = REC_INPUT_HEIGHT
             val scaledW = (targetH * aspect).roundToInt().coerceIn(16, REC_MAX_WIDTH)
-            val tensorW = max(scaledW, targetH)
+            val sidePad = REC_SIDE_PAD_PX
+            val tensorW = max(scaledW + sidePad * 2, targetH)
             val recBitmap = Bitmap.createScaledBitmap(crop, scaledW, targetH, true).also { scaled = it }
 
             val pixels = IntArray(scaledW * targetH)
             recBitmap.getPixels(pixels, 0, scaledW, 0, 0, scaledW, targetH)
 
             val planeSize = tensorW * targetH
-            val floatData = FloatArray(3 * planeSize) // Right-side padding stays 0.0f when scaledW < tensorW
+            // Fill with +1.0f (white in [-1, 1]) so thin edge Hangul strokes have clean white side margins
+            val floatData = FloatArray(3 * planeSize) { 1.0f }
             for (y in 0 until targetH) {
                 val srcRow = y * scaledW
-                val dstRow = y * tensorW
+                val dstRow = y * tensorW + sidePad
                 for (x in 0 until scaledW) {
                     val p = pixels[srcRow + x]
                     val r = ((p ushr 16) and 0xFF) / 255f
@@ -303,8 +307,9 @@ class OnnxPpOcrEngine(
 
     companion object {
         private const val TAG = "ComicLiveTranslate"
-        private const val DET_MAX_EDGE_PX = 960
+        private const val DET_MAX_EDGE_PX = 1024
         private const val REC_INPUT_HEIGHT = 48
+        private const val REC_SIDE_PAD_PX = 5
         private const val REC_MAX_WIDTH = 1600
         private const val RECOGNITION_PARALLELISM = 3
     }

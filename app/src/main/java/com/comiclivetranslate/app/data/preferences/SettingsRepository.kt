@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.comiclivetranslate.app.domain.detector.ScreenStabilityTracker
 import com.comiclivetranslate.app.domain.model.OcrEngineMode
@@ -32,6 +33,8 @@ data class UserSettings(
     val pillOnRight: Boolean = false,
     val pillYFraction: Float = SettingsRepository.DEFAULT_PILL_Y_FRACTION,
     val compatibilityMediaProjection: Boolean = false,
+    val restrictToSelectedApps: Boolean = false,
+    val allowedPackages: Set<String> = emptySet(),
 )
 
 class SettingsRepository(private val context: Context) {
@@ -47,6 +50,8 @@ class SettingsRepository(private val context: Context) {
         val PILL_ON_RIGHT = booleanPreferencesKey("pill_on_right")
         val PILL_Y_FRACTION = floatPreferencesKey("pill_y_fraction")
         val COMPATIBILITY_MEDIA_PROJECTION = booleanPreferencesKey("compatibility_media_projection")
+        val RESTRICT_TO_SELECTED_APPS = booleanPreferencesKey("restrict_to_selected_apps")
+        val ALLOWED_PACKAGES = stringSetPreferencesKey("allowed_packages")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -65,6 +70,8 @@ class SettingsRepository(private val context: Context) {
         val pillYFraction = (prefs[Keys.PILL_Y_FRACTION] ?: DEFAULT_PILL_Y_FRACTION)
             .coerceIn(0.05f, 0.88f)
         val compatibilityMp = prefs[Keys.COMPATIBILITY_MEDIA_PROJECTION] ?: false
+        val restrictToSelected = prefs[Keys.RESTRICT_TO_SELECTED_APPS] ?: false
+        val allowedPkgs = prefs[Keys.ALLOWED_PACKAGES] ?: emptySet()
         UserSettings(
             sourceLanguage = language,
             ocrEngineMode = ocrMode,
@@ -76,6 +83,8 @@ class SettingsRepository(private val context: Context) {
             pillOnRight = pillOnRight,
             pillYFraction = pillYFraction,
             compatibilityMediaProjection = compatibilityMp,
+            restrictToSelectedApps = restrictToSelected,
+            allowedPackages = allowedPkgs,
         )
     }
 
@@ -148,6 +157,29 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCompatibilityMediaProjection(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.COMPATIBILITY_MEDIA_PROJECTION] = enabled
+        }
+    }
+
+    suspend fun setRestrictToSelectedApps(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.RESTRICT_TO_SELECTED_APPS] = enabled
+        }
+    }
+
+    suspend fun setAllowedPackages(packages: Set<String>) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.ALLOWED_PACKAGES] = packages
+        }
+    }
+
+    suspend fun toggleAllowedPackage(packageName: String) {
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.ALLOWED_PACKAGES] ?: emptySet()
+            prefs[Keys.ALLOWED_PACKAGES] = if (packageName in current) {
+                current - packageName
+            } else {
+                current + packageName
+            }
         }
     }
 

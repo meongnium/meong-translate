@@ -15,6 +15,7 @@ object OnnxOcrPostProcessor {
     const val DEFAULT_MAX_BUBBLES_PER_FRAME: Int = 24
     const val DEFAULT_MIN_BOX_HEIGHT_PX: Int = 12
     const val DEFAULT_MIN_CONFIDENCE: Float = 0.45f
+    const val DEFAULT_UNCLIP_SCALE: Float = 0.65f
 
     /**
      * Greedy CTC decoding over flattened [timeSteps x vocabSize] probabilities/logits.
@@ -74,7 +75,7 @@ object OnnxOcrPostProcessor {
         origH: Int,
         pixelThreshold: Float = 0.30f,
         boxThreshold: Float = 0.55f,
-        unclipScale: Float = 0.35f,
+        unclipScale: Float = DEFAULT_UNCLIP_SCALE,
         minComponentPixels: Int = 6,
     ): List<OcrDetectedBox> {
         if (mapW <= 0 || mapH <= 0 || origW <= 0 || origH <= 0 || probMap.size < mapW * mapH) {

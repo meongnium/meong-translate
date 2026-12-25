@@ -62,6 +62,8 @@ class MainViewModel(
             isAccessibilitySettingEnabled = perm.accessibilityEnabled,
             isIgnoringBatteryOptimizations = perm.ignoringBatteryOptimizations,
             compatibilityMediaProjection = settings.compatibilityMediaProjection,
+            restrictToSelectedApps = settings.restrictToSelectedApps,
+            allowedPackages = settings.allowedPackages,
             sourceLanguage = settings.sourceLanguage,
             ocrEngineMode = settings.ocrEngineMode,
             allModelStates = models,
@@ -173,6 +175,16 @@ class MainViewModel(
             is MainUiEvent.ToggleCompatibilityCapture -> {
                 viewModelScope.launch {
                     settingsRepository.setCompatibilityMediaProjection(event.enabled)
+                }
+            }
+            is MainUiEvent.ToggleRestrictToSelectedApps -> {
+                viewModelScope.launch {
+                    settingsRepository.setRestrictToSelectedApps(event.enabled)
+                }
+            }
+            is MainUiEvent.ToggleAllowedPackage -> {
+                viewModelScope.launch {
+                    settingsRepository.toggleAllowedPackage(event.packageName)
                 }
             }
             MainUiEvent.CheckForUpdates -> {

@@ -56,10 +56,12 @@ class OnnxOcrPostProcessorTest {
 
         assertEquals(1, boxes.size)
         val box = boxes.first()
-        assertTrue(box.left in 180..320)
-        assertTrue(box.right in 520..700)
-        assertTrue(box.top in 600..850)
-        assertTrue(box.bottom in 950..1250)
+        // With DEFAULT_UNCLIP_SCALE = 0.65f on 32x32 -> 1080x2400:
+        // expand = 4 * 0.65 = 2.6 -> left ~ 182, right ~ 662, top ~ 555, bottom ~ 1245
+        assertTrue(box.left in 150..280)
+        assertTrue(box.right in 580..720)
+        assertTrue(box.top in 500..700)
+        assertTrue(box.bottom in 1100..1350)
     }
 
     @Test

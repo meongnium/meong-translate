@@ -70,6 +70,11 @@ class OcrTextSanitizerTest {
         assertEquals("뭐야?", OcrTextSanitizer.sanitize("|뭐야?", SourceLanguage.KOREAN))
         assertEquals("안녕", OcrTextSanitizer.sanitize("l안녕_", SourceLanguage.KOREAN))
         assertEquals("3명 VIP", OcrTextSanitizer.sanitize("3명 VIP", SourceLanguage.KOREAN))
+        // Natural Hangul word spacing MUST be preserved for accurate ML Kit Korean translation
+        assertEquals(
+            "오늘 엄마 온단 거 깜박했단 말이에요!!",
+            OcrTextSanitizer.sanitize("오늘 엄마 온단 거 깜박했단 말이에요!!", SourceLanguage.KOREAN),
+        )
     }
 
     @Test

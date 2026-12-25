@@ -133,4 +133,60 @@ class AccessibilityEventFilterTest {
             ),
         )
     }
+
+    @Test
+    fun `ignores SystemUI content ticks but triggers SYSTEM_OVERLAY_OPENED for NotificationShade and Screenshot`() {
+        val filter = AccessibilityEventFilter(ownPkg)
+
+        // Establish active comic app
+        assertEquals(
+            AccessibilityFilterAction.IGNORE,
+            filter.evaluate("com.android.chrome", isScrollEvent = false, isWindowStateChanged = true),
+        )
+
+        // Clock / battery / network speed tick in SystemUI -> MUST remain IGNORE
+        assertEquals(
+            AccessibilityFilterAction.IGNORE,
+            filter.evaluate(
+                eventPackage = "com.android.systemui",
+                isScrollEvent = false,
+                isWindowStateChanged = false,
+                isWindowContentChanged = true,
+                contentChangeTypes = 1,
+                eventTimeMs = 2000L,
+            ),
+        )
+
+        // Pulling down Notification Shade -> SYSTEM_OVERLAY_OPENED
+        assertEquals(
+            AccessibilityFilterAction.SYSTEM_OVERLAY_OPENED,
+            filter.evaluate(
+                eventPackage = "com.android.systemui",
+                isScrollEvent = false,
+                isWindowStateChanged = true,
+                eventClassName = "com.android.systemui.shade.NotificationShadeWindowView",
+            ),
+        )
+
+        // Returning to Chrome -> APP_SWITCHED (signals system overlay closed & resume)
+        assertEquals(
+            AccessibilityFilterAction.APP_SWITCHED,
+            filter.evaluate(
+                eventPackage = "com.android.chrome",
+                isScrollEvent = false,
+                isWindowStateChanged = true,
+            ),
+        )
+
+        // OEM Screenshot UI (e.g. Transsion/Infinix) -> SYSTEM_OVERLAY_OPENED
+        assertEquals(
+            AccessibilityFilterAction.SYSTEM_OVERLAY_OPENED,
+            filter.evaluate(
+                eventPackage = "com.transsion.screenshot",
+                isScrollEvent = false,
+                isWindowStateChanged = true,
+                eventClassName = "com.transsion.screenshot.ScreenshotActivity",
+            ),
+        )
+    }
 }

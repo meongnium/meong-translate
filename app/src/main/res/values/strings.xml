@@ -119,4 +119,14 @@
     <string name="update_no_releases">No releases published yet</string>
     <string name="update_offline">Offline — connect to check</string>
     <string name="update_failed">Update check failed: %1$s</string>
+
+    <string name="section_active_apps">Active apps</string>
+    <string name="active_apps_toggle_title">Only work in selected apps</string>
+    <string name="active_apps_toggle_caption">Auto-hides overlay and floating pill in other apps (0% CPU)</string>
+    <string name="action_choose_apps">Choose apps (%1$d selected)</string>
+    <string name="dialog_choose_apps_title">Choose active apps</string>
+    <string name="dialog_choose_apps_search">Search apps…</string>
+    <string name="dialog_choose_apps_loading">Loading installed apps…</string>
+    <string name="dialog_choose_apps_empty">No matching apps found</string>
+    <string name="action_done">Done</string>
 </resources>

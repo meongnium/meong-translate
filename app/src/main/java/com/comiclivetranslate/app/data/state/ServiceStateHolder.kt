@@ -17,11 +17,13 @@ enum class UserNavigationEventType {
     SCROLL,
     WINDOW_CHANGED,
     CONTENT_CHANGED,
+    SYSTEM_OVERLAY_OPENED,
 }
 
 data class UserNavigationEvent(
     val type: UserNavigationEventType,
     val timestampMs: Long,
+    val packageName: String? = null,
 )
 
 class ServiceStateHolder {
@@ -35,6 +37,9 @@ class ServiceStateHolder {
     private val _isAccessibilityConnected = MutableStateFlow(false)
     val isAccessibilityConnected: StateFlow<Boolean> = _isAccessibilityConnected.asStateFlow()
 
+    private val _currentForegroundPackage = MutableStateFlow<String?>(null)
+    val currentForegroundPackage: StateFlow<String?> = _currentForegroundPackage.asStateFlow()
+
     private val _navigationEvents = MutableSharedFlow<UserNavigationEvent>(
         extraBufferCapacity = 16,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -45,8 +50,16 @@ class ServiceStateHolder {
         _isAccessibilityConnected.update { connected }
     }
 
-    fun notifyUserScrollOrWindowChanged(type: UserNavigationEventType, timestampMs: Long) {
-        _navigationEvents.tryEmit(UserNavigationEvent(type, timestampMs))
+    fun setForegroundPackage(packageName: String?) {
+        _currentForegroundPackage.update { packageName }
+    }
+
+    fun notifyUserScrollOrWindowChanged(
+        type: UserNavigationEventType,
+        timestampMs: Long,
+        packageName: String? = null,
+    ) {
+        _navigationEvents.tryEmit(UserNavigationEvent(type, timestampMs, packageName))
     }
 
     fun setAppInForeground(inForeground: Boolean) {

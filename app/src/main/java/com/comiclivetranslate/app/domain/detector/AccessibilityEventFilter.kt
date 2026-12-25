@@ -5,6 +5,7 @@ enum class AccessibilityFilterAction {
     SCROLL,
     APP_SWITCHED,
     CONTENT_CHANGED,
+    SYSTEM_OVERLAY_OPENED,
 }
 
 /**
@@ -17,6 +18,7 @@ class AccessibilityEventFilter(
 ) {
     private var lastActivePackage: String? = null
     private var lastScrollOrContentMs: Long = Long.MIN_VALUE / 2
+    private var systemOverlayOpen: Boolean = false
 
     fun evaluate(
         eventPackage: String?,
@@ -25,21 +27,40 @@ class AccessibilityEventFilter(
         isWindowContentChanged: Boolean = false,
         contentChangeTypes: Int = 0,
         eventTimeMs: Long = 0L,
+        eventClassName: String? = null,
     ): AccessibilityFilterAction {
         val pkg = eventPackage?.trim()
         if (pkg.isNullOrEmpty()) return AccessibilityFilterAction.IGNORE
         if (pkg == ownPackageName) return AccessibilityFilterAction.IGNORE
-        if (pkg == SYSTEM_UI_PACKAGE) return AccessibilityFilterAction.IGNORE
         if (isImeOrKeyboardPackage(pkg)) return AccessibilityFilterAction.IGNORE
 
+        // SystemUI / OEM screenshot / SmartPanel:
+        // - ALWAYS ignore content/scroll events (clock ticks, battery, network speed)
+        // - Catch TYPE_WINDOW_STATE_CHANGED when Notification Shade / QS / Screenshot UI opens
+        if (pkg == SYSTEM_UI_PACKAGE || isSystemOverlayPackage(pkg)) {
+            if (!isWindowStateChanged) return AccessibilityFilterAction.IGNORE
+            if (isSystemOverlayPackage(pkg) || isSystemOverlayClassName(eventClassName)) {
+                systemOverlayOpen = true
+                return AccessibilityFilterAction.SYSTEM_OVERLAY_OPENED
+            }
+            return AccessibilityFilterAction.IGNORE
+        }
+
         if (isScrollEvent) {
+            systemOverlayOpen = false
             lastActivePackage = pkg
             if (eventTimeMs > 0L) lastScrollOrContentMs = eventTimeMs
             return AccessibilityFilterAction.SCROLL
         }
 
         if (isWindowStateChanged) {
+            val wasSystemOverlayOpen = systemOverlayOpen
+            systemOverlayOpen = false
             val prev = lastActivePackage
+            if (wasSystemOverlayOpen) {
+                lastActivePackage = pkg
+                return AccessibilityFilterAction.APP_SWITCHED
+            }
             if (prev == null) {
                 lastActivePackage = pkg
                 return AccessibilityFilterAction.IGNORE
@@ -70,6 +91,26 @@ class AccessibilityEventFilter(
     fun reset() {
         lastActivePackage = null
         lastScrollOrContentMs = Long.MIN_VALUE / 2
+        systemOverlayOpen = false
+    }
+
+    fun isTrackableAppPackage(pkg: String?): Boolean {
+        val trimmed = pkg?.trim() ?: return false
+        if (trimmed.isEmpty() || trimmed == ownPackageName || trimmed == SYSTEM_UI_PACKAGE) return false
+        if (isSystemOverlayPackage(trimmed) || isImeOrKeyboardPackage(trimmed)) return false
+        return true
+    }
+
+    private fun isSystemOverlayPackage(pkg: String): Boolean {
+        val lower = pkg.lowercase()
+        return lower.contains("screenshot") ||
+            lower.contains("smartpanel") ||
+            lower.contains("transsion.screen")
+    }
+
+    private fun isSystemOverlayClassName(className: String?): Boolean {
+        val lower = className?.lowercase() ?: return false
+        return SYSTEM_OVERLAY_CLASS_TOKENS.any { lower.contains(it) }
     }
 
     private fun isImeOrKeyboardPackage(pkg: String): Boolean {
@@ -87,5 +128,17 @@ class AccessibilityEventFilter(
 
         // SUBTREE (1) | TEXT (2) | PANE_APPEARED (8) | PANE_DISAPPEARED (32)
         private const val VISUAL_CONTENT_CHANGE_MASK: Int = 1 or 2 or 8 or 32
+
+        private val SYSTEM_OVERLAY_CLASS_TOKENS = listOf(
+            "notificationshade",
+            "statusbar",
+            "quicksettings",
+            "recents",
+            "screenshot",
+            "volumedialog",
+            "globalactions",
+            "panel",
+            "systemdialog",
+        )
     }
 }

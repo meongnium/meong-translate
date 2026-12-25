@@ -28,6 +28,7 @@ import com.comiclivetranslate.app.MainActivity
 import com.comiclivetranslate.app.R
 import com.comiclivetranslate.app.data.preferences.SettingsRepository
 import com.comiclivetranslate.app.data.state.UserNavigationEventType
+import com.comiclivetranslate.app.domain.detector.AppAllowlistPolicy
 import com.comiclivetranslate.app.domain.detector.FrameDiffCalculator
 import com.comiclivetranslate.app.domain.detector.NormalizedRect
 import com.comiclivetranslate.app.domain.detector.RenderDecision
@@ -79,6 +80,11 @@ class LiveTranslateService : Service() {
     private var readingZonePreset: ReadingZonePreset = ReadingZonePreset.FULLSCREEN
     private var topCropPercent: Int = 0
     private var bottomCropPercent: Int = 0
+    private var restrictToSelectedApps: Boolean = false
+    private var allowedPackages: Set<String> = emptySet()
+    private var currentForegroundPackage: String? = null
+    private var isSystemOverlayOpen: Boolean = false
+    private var isBlockedByAllowlist: Boolean = false
 
     private var isPaused: Boolean = false
     private var isOwnAppForeground: Boolean = false
@@ -101,6 +107,10 @@ class LiveTranslateService : Service() {
     private var scrollJob: Job? = null
     private var a11yStateJob: Job? = null
     private var modelStateJob: Job? = null
+    private var foregroundPackageJob: Job? = null
+
+    private fun isTranslationSuppressed(): Boolean =
+        isPaused || isOwnAppForeground || isSystemOverlayOpen || isBlockedByAllowlist
 
     private val appContainer
         get() = (application as ComicTranslateApp).container
@@ -239,8 +249,11 @@ class LiveTranslateService : Service() {
         isSessionStarted = true
         isPaused = false
         isCurrentlyMoving = false
+        isSystemOverlayOpen = false
+        isBlockedByAllowlist = false
         clearedUntilNextScrollA11y = false
         isOwnAppForeground = appContainer.serviceStateHolder.isAppInForeground.value
+        currentForegroundPackage = appContainer.serviceStateHolder.currentForegroundPackage.value
         lastLoggedPhase = StabilityPhase.IDLE
         lastTranslatedBubbles = emptyList()
         lastTranslatedLanguage = null
@@ -259,10 +272,53 @@ class LiveTranslateService : Service() {
         appContainer.serviceStateHolder.setSessionState(CaptureSessionState.RUNNING)
 
         observeOwnAppForeground()
+        observeForegroundPackage()
         observeAccessibilityScroll()
         observeAccessibilityConnection()
         observeSettings()
         observeModelStates()
+    }
+
+    private fun observeForegroundPackage() {
+        foregroundPackageJob?.cancel()
+        foregroundPackageJob = serviceScope.launch {
+            appContainer.serviceStateHolder.currentForegroundPackage.collect { pkg ->
+                currentForegroundPackage = pkg
+                if (isSessionStarted) {
+                    reevaluateAllowlistState(triggerScanOnResume = true)
+                }
+            }
+        }
+    }
+
+    private fun reevaluateAllowlistState(triggerScanOnResume: Boolean) {
+        val allowed = AppAllowlistPolicy.isAllowed(
+            restrictToSelectedApps = restrictToSelectedApps,
+            allowedPackages = allowedPackages,
+            foregroundPackage = currentForegroundPackage,
+        )
+        val nowBlocked = !allowed
+        if (nowBlocked && !isBlockedByAllowlist) {
+            isBlockedByAllowlist = true
+            renderGuard.invalidate()
+            translationJob?.cancel()
+            settleTimerJob?.cancel()
+            lastOverlayHiddenTimeNs = overlayController.hideBubblesImmediately()
+            overlayController.setPillTemporarilyHidden(true)
+            appContainer.serviceStateHolder.setActiveBubbleCount(0)
+            Log.d(TAG, "ALLOWLIST_HIDDEN pkg=$currentForegroundPackage")
+        } else if (!nowBlocked && isBlockedByAllowlist) {
+            isBlockedByAllowlist = false
+            overlayController.setPillTemporarilyHidden(false)
+            accessibilityCaptureController.guard.clearLastCleanFrame()
+            stabilityTracker.reset()
+            clearedUntilNextScrollA11y = false
+            Log.d(TAG, "ALLOWLIST_RESUMED pkg=$currentForegroundPackage")
+            if (triggerScanOnResume && !isTranslationSuppressed()) {
+                updatePillStatus(PillStatus.WAITING)
+                scheduleSettleTimer(delayOverrideMs = ALLOWLIST_RESUME_DELAY_MS)
+            }
+        }
     }
 
     private fun observeModelStates() {
@@ -313,7 +369,34 @@ class LiveTranslateService : Service() {
         scrollJob?.cancel()
         scrollJob = serviceScope.launch {
             appContainer.serviceStateHolder.navigationEvents.collect { event ->
-                if (!isPaused && !isOwnAppForeground && isSessionStarted) {
+                if (!isSessionStarted) return@collect
+                if (event.type == UserNavigationEventType.SYSTEM_OVERLAY_OPENED) {
+                    isSystemOverlayOpen = true
+                    renderGuard.invalidate()
+                    translationJob?.cancel()
+                    settleTimerJob?.cancel()
+                    lastOverlayHiddenTimeNs = overlayController.hideBubblesImmediately()
+                    appContainer.serviceStateHolder.setActiveBubbleCount(0)
+                    Log.d(TAG, "SYSTEM_OVERLAY_OPENED pkg=${event.packageName}")
+                    return@collect
+                }
+
+                if (isSystemOverlayOpen &&
+                    (event.type == UserNavigationEventType.WINDOW_CHANGED || event.type == UserNavigationEventType.SCROLL)
+                ) {
+                    isSystemOverlayOpen = false
+                    Log.d(TAG, "SYSTEM_OVERLAY_CLOSED pkg=${event.packageName}")
+                    if (!isTranslationSuppressed()) {
+                        accessibilityCaptureController.guard.clearLastCleanFrame()
+                        stabilityTracker.reset()
+                        clearedUntilNextScrollA11y = false
+                        updatePillStatus(PillStatus.WAITING)
+                        scheduleSettleTimer(delayOverrideMs = ALLOWLIST_RESUME_DELAY_MS)
+                    }
+                    return@collect
+                }
+
+                if (!isTranslationSuppressed()) {
                     when (event.type) {
                         UserNavigationEventType.SCROLL -> {
                             onUserScrollOrWindowChanged("a11y_scroll", clearEchoHistory = false)
@@ -329,6 +412,7 @@ class LiveTranslateService : Service() {
                                 scheduleSettleTimer(delayOverrideMs = stabilityTracker.settleDelayMs)
                             }
                         }
+                        UserNavigationEventType.SYSTEM_OVERLAY_OPENED -> Unit
                     }
                 }
             }
@@ -386,18 +470,22 @@ class LiveTranslateService : Service() {
                 readingZonePreset = settings.readingZonePreset
                 topCropPercent = settings.topCropPercent
                 bottomCropPercent = settings.bottomCropPercent
+                restrictToSelectedApps = settings.restrictToSelectedApps
+                allowedPackages = settings.allowedPackages
                 stabilityTracker.settleDelayMs = settings.settleDelayMs
                 overlayController.updateActiveLanguage(currentLanguage)
                 overlayController.updateReadingZonePreset(readingZonePreset)
                 overlayController.updateFontScale(settings.fontScalePercent / 100f)
                 initialized = true
 
-                if (cropChanged && !isOwnAppForeground && isSessionStarted) {
+                reevaluateAllowlistState(triggerScanOnResume = true)
+
+                if (cropChanged && !isOwnAppForeground && !isBlockedByAllowlist && isSessionStarted) {
                     val (cropTop, cropBottom) = computeReadingZonePx()
                     overlayController.showCropPreview(cropTop, cropBottom)
                 }
 
-                if ((languageChanged || cropChanged || ocrModeChanged) && !isPaused && !isOwnAppForeground) {
+                if ((languageChanged || cropChanged || ocrModeChanged) && !isTranslationSuppressed()) {
                     Log.d(TAG, "HOT_SWAP lang=${currentLanguage.code} ocr=${ocrEngineMode.key} cropChanged=$cropChanged")
                     renderGuard.invalidate()
                     translationJob?.cancel()
@@ -421,7 +509,7 @@ class LiveTranslateService : Service() {
 
     private fun onCaptureFrameArrived(sample: ByteArray, timestampMs: Long) {
         if (captureBackend != CaptureBackend.MEDIA_PROJECTION) return
-        if (isPaused || isOwnAppForeground || captureController.awaitingCleanCapture) return
+        if (isTranslationSuppressed() || captureController.awaitingCleanCapture) return
         if (SystemClock.elapsedRealtimeNanos() < suppressDiffUntilNs) return
 
         val exclusionZones = buildExclusionZones()
@@ -493,7 +581,7 @@ class LiveTranslateService : Service() {
         settleTimerJob = serviceScope.launch {
             delay(delayOverrideMs)
             isCurrentlyMoving = false
-            if (isPaused || isOwnAppForeground) return@launch
+            if (isTranslationSuppressed()) return@launch
 
             if (captureBackend == CaptureBackend.ACCESSIBILITY_SCREENSHOT) {
                 if (!clearedUntilNextScrollA11y) {
@@ -595,7 +683,7 @@ class LiveTranslateService : Service() {
     }
 
     private suspend fun translateViaAccessibilityScreenshot(force: Boolean, startedGeneration: Long) {
-        if (isPaused || isOwnAppForeground) return
+        if (isTranslationSuppressed()) return
 
         appContainer.serviceStateHolder.setTranslating(true)
         overlayController.updateControlState(status = PillStatus.TRANSLATING, paused = false)
@@ -750,7 +838,7 @@ class LiveTranslateService : Service() {
     }
 
     private suspend fun translateViaMediaProjection(force: Boolean, startedGeneration: Long) {
-        if (isPaused || isOwnAppForeground) return
+        if (isTranslationSuppressed()) return
 
         appContainer.serviceStateHolder.setTranslating(true)
         overlayController.updateControlState(status = PillStatus.TRANSLATING, paused = false)
@@ -1115,6 +1203,7 @@ class LiveTranslateService : Service() {
         scrollJob?.cancel()
         a11yStateJob?.cancel()
         modelStateJob?.cancel()
+        foregroundPackageJob?.cancel()
         overlayController.destroy()
         captureController.stop()
         appContainer.serviceStateHolder.setSessionState(CaptureSessionState.STOPPED)
@@ -1192,6 +1281,7 @@ class LiveTranslateService : Service() {
         private const val A11Y_POST_RENDER_SUPPRESS_NS = 300_000_000L
         private const val WINDOW_SWITCH_DEBOUNCE_MS = 500L
         private const val HOT_SWAP_RESCAN_DELAY_MS = 150L
+        private const val ALLOWLIST_RESUME_DELAY_MS = 350L
 
         const val ACTION_START = "com.comiclivetranslate.app.action.START"
         const val ACTION_START_ACCESSIBILITY = "com.comiclivetranslate.app.action.START_ACCESSIBILITY"

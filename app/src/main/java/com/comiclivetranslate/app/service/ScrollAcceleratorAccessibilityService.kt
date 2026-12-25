@@ -42,24 +42,31 @@ class ScrollAcceleratorAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val nowMs = SystemClock.elapsedRealtime()
+        val pkg = event.packageName?.toString()
+        val isWindowStateChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val holder = (application as? ComicTranslateApp)?.container?.serviceStateHolder
+
+        if (isWindowStateChanged && eventFilter.isTrackableAppPackage(pkg)) {
+            holder?.setForegroundPackage(pkg)
+        }
+
         val action = eventFilter.evaluate(
-            eventPackage = event.packageName?.toString(),
+            eventPackage = pkg,
             isScrollEvent = event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED,
-            isWindowStateChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            isWindowStateChanged = isWindowStateChanged,
             isWindowContentChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             contentChangeTypes = event.contentChangeTypes,
             eventTimeMs = nowMs,
+            eventClassName = event.className?.toString(),
         )
         val navType = when (action) {
             AccessibilityFilterAction.SCROLL -> UserNavigationEventType.SCROLL
             AccessibilityFilterAction.APP_SWITCHED -> UserNavigationEventType.WINDOW_CHANGED
             AccessibilityFilterAction.CONTENT_CHANGED -> UserNavigationEventType.CONTENT_CHANGED
+            AccessibilityFilterAction.SYSTEM_OVERLAY_OPENED -> UserNavigationEventType.SYSTEM_OVERLAY_OPENED
             AccessibilityFilterAction.IGNORE -> return
         }
-        (application as? ComicTranslateApp)
-            ?.container
-            ?.serviceStateHolder
-            ?.notifyUserScrollOrWindowChanged(navType, nowMs)
+        holder?.notifyUserScrollOrWindowChanged(navType, nowMs, pkg)
     }
 
     override fun onInterrupt() = Unit

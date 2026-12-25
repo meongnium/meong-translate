@@ -1,8 +1,13 @@
 package com.comiclivetranslate.app.ui.main
 
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.Drawable
 import android.os.Build
+import android.widget.ImageView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,11 +18,15 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,12 +35,14 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -54,9 +65,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.comiclivetranslate.app.R
 import com.comiclivetranslate.app.data.ocr.OnnxOcrModelManager
 import com.comiclivetranslate.app.data.translation.MlKitModelManager
@@ -83,6 +99,7 @@ fun MainScreen(
     var cropPreviewTick by remember { mutableIntStateOf(0) }
     var showCropGuide by remember { mutableStateOf(false) }
     var pendingDeleteLanguage by remember { mutableStateOf<SourceLanguage?>(null) }
+    var showAppPickerDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(cropPreviewTick) {
         if (cropPreviewTick > 0) {
@@ -196,6 +213,13 @@ fun MainScreen(
                     )
                 }
 
+                ActiveAppsSection(
+                    restrictToSelectedApps = state.restrictToSelectedApps,
+                    selectedCount = state.allowedPackages.size,
+                    onToggleRestrict = { onEvent(MainUiEvent.ToggleRestrictToSelectedApps(it)) },
+                    onOpenPicker = { showAppPickerDialog = true },
+                )
+
                 AboutAndUpdatesSection(
                     appVersionName = state.appVersionName,
                     updateState = state.updateState,
@@ -209,6 +233,14 @@ fun MainScreen(
             CropBoundaryGuideOverlay(
                 topCropPercent = effectiveTopCrop,
                 bottomCropPercent = effectiveBottomCrop,
+            )
+        }
+
+        if (showAppPickerDialog) {
+            AppAllowlistPickerDialog(
+                allowedPackages = state.allowedPackages,
+                onTogglePackage = { pkg -> onEvent(MainUiEvent.ToggleAllowedPackage(pkg)) },
+                onDismiss = { showAppPickerDialog = false },
             )
         }
 
@@ -1090,6 +1122,201 @@ private fun PrimaryActionSection(
             )
         }
     }
+}
+
+@Composable
+private fun ActiveAppsSection(
+    restrictToSelectedApps: Boolean,
+    selectedCount: Int,
+    onToggleRestrict: (Boolean) -> Unit,
+    onOpenPicker: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionLabel(text = stringResource(R.string.section_active_apps))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = stringResource(R.string.active_apps_toggle_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = stringResource(R.string.active_apps_toggle_caption),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = restrictToSelectedApps,
+                onCheckedChange = onToggleRestrict,
+            )
+        }
+
+        FilledTonalButton(
+            onClick = onOpenPicker,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(text = stringResource(R.string.action_choose_apps, selectedCount))
+        }
+    }
+}
+
+private data class LaunchableAppEntry(
+    val packageName: String,
+    val label: String,
+    val icon: Drawable?,
+)
+
+@Composable
+private fun AppAllowlistPickerDialog(
+    allowedPackages: Set<String>,
+    onTogglePackage: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var searchQuery by remember { mutableStateOf("") }
+    var apps by remember { mutableStateOf<List<LaunchableAppEntry>?>(null) }
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val ownPkg = context.packageName
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launcherIntent, 0)
+            }
+            val seen = HashSet<String>()
+            resolved.mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg == ownPkg || !seen.add(pkg)) return@mapNotNull null
+                val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                val icon = runCatching { info.loadIcon(pm) }.getOrNull()
+                LaunchableAppEntry(packageName = pkg, label = label, icon = icon)
+            }
+        }
+    }
+
+    val filteredApps = remember(apps, searchQuery, allowedPackages) {
+        val list = apps ?: return@remember emptyList()
+        val q = searchQuery.trim().lowercase()
+        val matching = if (q.isEmpty()) {
+            list
+        } else {
+            list.filter {
+                it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+            }
+        }
+        matching.sortedWith(
+            compareByDescending<LaunchableAppEntry> { it.packageName in allowedPackages }
+                .thenBy { it.label.lowercase() },
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(R.string.dialog_choose_apps_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(text = stringResource(R.string.dialog_choose_apps_search)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                when {
+                    apps == null -> {
+                        Text(
+                            text = stringResource(R.string.dialog_choose_apps_loading),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    filteredApps.isEmpty() -> {
+                        Text(
+                            text = stringResource(R.string.dialog_choose_apps_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            items(filteredApps, key = { it.packageName }) { item ->
+                                val checked = item.packageName in allowedPackages
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onTogglePackage(item.packageName) }
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    if (item.icon != null) {
+                                        AndroidView(
+                                            factory = { ctx ->
+                                                ImageView(ctx).apply {
+                                                    scaleType = ImageView.ScaleType.FIT_CENTER
+                                                }
+                                            },
+                                            update = { imageView -> imageView.setImageDrawable(item.icon) },
+                                            modifier = Modifier.size(32.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = item.packageName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { onTogglePackage(item.packageName) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.action_done))
+            }
+        },
+    )
 }
 
 @Composable

@@ -12,19 +12,20 @@ import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,12 +63,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
@@ -87,6 +91,7 @@ import com.comiclivetranslate.app.domain.model.ReadingZonePreset
 import com.comiclivetranslate.app.domain.model.ScanDebugEntry
 import com.comiclivetranslate.app.domain.model.SourceLanguage
 import com.comiclivetranslate.app.domain.model.TranslatedBubble
+import com.comiclivetranslate.app.domain.overlay.PillLayoutGeometry
 import kotlinx.coroutines.delay
 import kotlin.math.hypot
 import kotlin.math.max
@@ -123,6 +128,7 @@ class OverlayController(
     private var cropPreviewBounds by mutableStateOf<Pair<Int, Int>?>(null)
     private var isPeeking by mutableStateOf(false)
     private var isOwnAppHidden: Boolean = false
+    private var isTemporarilyHiddenByAllowlist: Boolean = false
     private var windowOffsetX by mutableIntStateOf(0)
     private var windowOffsetY by mutableIntStateOf(0)
 
@@ -143,6 +149,19 @@ class OverlayController(
     private var pillToastTick by mutableIntStateOf(0)
     private var initialPillOnRight: Boolean = false
     private var initialPillYFraction: Float = 0.22f
+
+    // Native absolute-coordinate drag state (zero local-coordinate feedback loop)
+    private var dragStartWindowX: Int = 0
+    private var dragStartWindowY: Int = 0
+    private var dragStartRawX: Float = 0f
+    private var dragStartRawY: Float = 0f
+    private var isDraggingPill: Boolean = false
+    private var wasInDismissZone: Boolean = false
+
+    // Layer 3: Non-touchable bottom-center Drag-to-Close dismiss target
+    private var dismissView: ComposeView? = null
+    private var dismissLifecycle: OverlayLifecycleOwner? = null
+    private var isHoveringDismissTarget by mutableStateOf(false)
 
     private val clearCropPreviewRunnable = Runnable {
         cropPreviewBounds = null
@@ -306,12 +325,34 @@ class OverlayController(
                 bubbles = emptyList()
                 isPeeking = false
                 cropPreviewBounds = null
+                hideDismissTarget()
                 translationContainer?.visibility = View.INVISIBLE
             } else {
                 syncTranslationContainerVisibility()
             }
-            controlView?.visibility = if (visible) View.VISIBLE else View.GONE
+            syncControlVisibility()
         }
+    }
+
+    fun setPillTemporarilyHidden(hidden: Boolean) {
+        runOnMain {
+            isTemporarilyHiddenByAllowlist = hidden
+            if (hidden) {
+                bubbles = emptyList()
+                isPeeking = false
+                cropPreviewBounds = null
+                hideDismissTarget()
+                translationContainer?.visibility = View.INVISIBLE
+            } else {
+                syncTranslationContainerVisibility()
+            }
+            syncControlVisibility()
+        }
+    }
+
+    private fun syncControlVisibility() {
+        controlView?.visibility =
+            if (!isOwnAppHidden && !isTemporarilyHiddenByAllowlist) View.VISIBLE else View.GONE
     }
 
     fun onDisplayChanged() {
@@ -349,6 +390,7 @@ class OverlayController(
             bubbles = emptyList()
             cropPreviewBounds = null
             isPeeking = false
+            hideDismissTarget()
             detachTranslationLayer()
             controlView?.let { view ->
                 runCatching { windowManager.removeViewImmediate(view) }
@@ -361,7 +403,9 @@ class OverlayController(
     }
 
     private fun syncTranslationContainerVisibility() {
-        val shouldShow = !isOwnAppHidden && ((bubbles.isNotEmpty() && !isPeeking) || cropPreviewBounds != null)
+        val shouldShow = !isOwnAppHidden &&
+            !isTemporarilyHiddenByAllowlist &&
+            ((bubbles.isNotEmpty() && !isPeeking) || cropPreviewBounds != null)
         translationContainer?.visibility = if (shouldShow) View.VISIBLE else View.INVISIBLE
     }
 
@@ -502,16 +546,11 @@ class OverlayController(
                     toastTick = pillToastTick,
                     interactionTick = interactionTick,
                     onClearToast = { pillToastMessage = null },
-                    onToggleCompact = {
-                        isCompact = !isCompact
-                        bumpInteraction()
-                    },
+                    onHandleTouch = ::handlePillTouchEvent,
                     onAutoCollapse = {
                         isCompact = true
                         snapControlToNearestEdge()
                     },
-                    onDrag = ::dragControlBy,
-                    onDragEnd = ::snapControlToNearestEdge,
                     onIdleTimeout = ::snapControlToNearestEdge,
                     onCycleLanguage = {
                         bumpInteraction()
@@ -543,6 +582,11 @@ class OverlayController(
                     },
                     onStop = onStop,
                 )
+            }
+        }
+        composeView.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if ((right - left) != (oldRight - oldLeft) && !isDraggingPill) {
+                clampControlToScreen()
             }
         }
 
@@ -581,17 +625,155 @@ class OverlayController(
         interactionTick++
     }
 
-    private fun dragControlBy(dx: Float, dy: Float) {
-        snapAnimator?.cancel()
-        val view = controlView ?: return
-        val params = controlParams ?: return
-        val (screenW, screenH) = currentScreenSize()
-        val maxX = (screenW - view.width).coerceAtLeast(0)
-        val (minY, maxY) = safeVerticalBounds(screenH, view.height)
-        params.x = (params.x + dx.roundToInt()).coerceIn(0, maxX)
-        params.y = (params.y + dy.roundToInt()).coerceIn(minY, maxY)
-        runCatching { windowManager.updateViewLayout(view, params) }
-        bumpInteraction()
+    private fun handlePillTouchEvent(event: MotionEvent): Boolean {
+        val view = controlView ?: return false
+        val params = controlParams ?: return false
+        val density = context.resources.displayMetrics.density
+        val touchSlopPx = 12f * density
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                snapAnimator?.cancel()
+                dragStartWindowX = params.x
+                dragStartWindowY = params.y
+                dragStartRawX = event.rawX
+                dragStartRawY = event.rawY
+                isDraggingPill = false
+                wasInDismissZone = false
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.rawX - dragStartRawX
+                val dy = event.rawY - dragStartRawY
+                if (!isDraggingPill && hypot(dx.toDouble(), dy.toDouble()) >= touchSlopPx) {
+                    isDraggingPill = true
+                    showDismissTarget()
+                }
+                if (!isDraggingPill) return true
+
+                val (screenW, screenH) = currentScreenSize()
+                val viewW = max(view.width, (44 * density).roundToInt())
+                val viewH = max(view.height, (44 * density).roundToInt())
+                val maxX = (screenW - viewW).coerceAtLeast(0)
+                val (minY, maxY) = safeVerticalBounds(screenH, viewH)
+
+                var nextX = (dragStartWindowX + dx.roundToInt()).coerceIn(0, maxX)
+                var nextY = (dragStartWindowY + dy.roundToInt()).coerceIn(minY, maxY)
+
+                val targetCenterX = screenW / 2f
+                val targetCenterY = dismissTargetCenterY(screenH)
+                val pillCenterX = nextX + viewW / 2f
+                val pillCenterY = nextY + viewH / 2f
+                val hitRadiusPx = PillLayoutGeometry.DISMISS_HIT_RADIUS_DP * density
+
+                val inDismiss = PillLayoutGeometry.isInsideDismissTarget(
+                    pillCenterX = pillCenterX,
+                    pillCenterY = pillCenterY,
+                    targetCenterX = targetCenterX,
+                    targetCenterY = targetCenterY,
+                    hitRadiusPx = hitRadiusPx,
+                )
+
+                if (inDismiss && !wasInDismissZone) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                wasInDismissZone = inDismiss
+                if (isHoveringDismissTarget != inDismiss) {
+                    isHoveringDismissTarget = inDismiss
+                }
+
+                if (inDismiss) {
+                    // Gentle magnetic pull toward bottom-center dismiss target
+                    val snapX = (targetCenterX - viewW / 2f).roundToInt().coerceIn(0, maxX)
+                    val snapY = (targetCenterY - viewH / 2f).roundToInt().coerceIn(minY, maxY)
+                    nextX = (nextX + ((snapX - nextX) * 0.55f).roundToInt())
+                    nextY = (nextY + ((snapY - nextY) * 0.55f).roundToInt())
+                }
+
+                params.x = nextX
+                params.y = nextY
+                runCatching { windowManager.updateViewLayout(view, params) }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasDragging = isDraggingPill
+                val shouldDismiss = wasDragging && wasInDismissZone && event.actionMasked == MotionEvent.ACTION_UP
+                isDraggingPill = false
+                wasInDismissZone = false
+                hideDismissTarget()
+
+                if (shouldDismiss) {
+                    onStop()
+                } else if (!wasDragging) {
+                    isCompact = !isCompact
+                    bumpInteraction()
+                    view.post { clampControlToScreen() }
+                } else {
+                    bumpInteraction()
+                    snapControlToNearestEdge()
+                }
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    private fun dismissTargetCenterY(screenH: Int): Float {
+        val density = context.resources.displayMetrics.density
+        val bottomInset = bottomSystemInsetPx()
+        return screenH - bottomInset - (56f * density)
+    }
+
+    private fun bottomSystemInsetPx(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout(),
+            ).bottom
+        } else {
+            val navId = context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (navId > 0) context.resources.getDimensionPixelSize(navId) else 0
+        }
+    }
+
+    private fun showDismissTarget() {
+        if (dismissView != null) return
+        val density = context.resources.displayMetrics.density
+        val view = ComposeView(context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                DismissTargetOverlay(isHovered = isHoveringDismissTarget)
+            }
+        }
+        val owner = OverlayLifecycleOwner().apply { attachToView(view) }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            alpha = 1.0f
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = bottomSystemInsetPx() + (24 * density).roundToInt()
+        }
+        runCatching {
+            windowManager.addView(view, params)
+            dismissView = view
+            dismissLifecycle = owner
+        }
+    }
+
+    private fun hideDismissTarget() {
+        isHoveringDismissTarget = false
+        dismissView?.let { view ->
+            runCatching { windowManager.removeViewImmediate(view) }
+            dismissLifecycle?.destroy()
+            dismissView = null
+            dismissLifecycle = null
+        }
     }
 
     private fun snapControlToNearestEdge() {
@@ -637,11 +819,24 @@ class OverlayController(
         val view = controlView ?: return
         val params = controlParams ?: return
         val (screenW, screenH) = currentScreenSize()
-        val maxX = (screenW - view.width).coerceAtLeast(0)
+        val density = context.resources.displayMetrics.density
+        val marginPx = (8 * density).roundToInt()
         val (minY, maxY) = safeVerticalBounds(screenH, view.height)
-        params.x = params.x.coerceIn(0, maxX)
-        params.y = params.y.coerceIn(minY, maxY)
-        runCatching { windowManager.updateViewLayout(view, params) }
+        val (clampedX, clampedY) = PillLayoutGeometry.clampExpandedPosition(
+            x = params.x,
+            y = params.y,
+            pillWidthPx = view.width,
+            pillHeightPx = view.height,
+            screenWidthPx = screenW,
+            minY = minY,
+            maxY = maxY,
+            edgeMarginPx = marginPx,
+        )
+        if (params.x != clampedX || params.y != clampedY) {
+            params.x = clampedX
+            params.y = clampedY
+            runCatching { windowManager.updateViewLayout(view, params) }
+        }
     }
 
     private fun applySafePillPosition(
@@ -844,6 +1039,34 @@ private fun AutoFitComicText(
 }
 
 @Composable
+private fun DismissTargetOverlay(isHovered: Boolean) {
+    val sizeDp by animateDpAsState(
+        targetValue = if (isHovered) 68.dp else 56.dp,
+        animationSpec = tween(durationMillis = 120),
+        label = "dismiss_size",
+    )
+    val bgColor = if (isHovered) Color(0xFFEF4444) else Color(0xDD991B1B)
+    val borderColor = if (isHovered) Color.White else Color(0x88FFFFFF)
+
+    Box(
+        modifier = Modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(2.dp, borderColor, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = stringResource(R.string.cd_stop),
+            tint = Color.White,
+            modifier = Modifier.size(if (isHovered) 30.dp else 24.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
 private fun FloatingControlPill(
     status: PillStatus,
     isPaused: Boolean,
@@ -856,10 +1079,8 @@ private fun FloatingControlPill(
     toastTick: Int,
     interactionTick: Int,
     onClearToast: () -> Unit,
-    onToggleCompact: () -> Unit,
+    onHandleTouch: (MotionEvent) -> Boolean,
     onAutoCollapse: () -> Unit,
-    onDrag: (Float, Float) -> Unit,
-    onDragEnd: () -> Unit,
     onIdleTimeout: () -> Unit,
     onCycleLanguage: () -> Unit,
     onToggleReadingZone: () -> Unit,
@@ -872,13 +1093,13 @@ private fun FloatingControlPill(
     modifier: Modifier = Modifier,
 ) {
     var isDimmed by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val dragThresholdPx = remember(density) { with(density) { 16.dp.toPx() } }
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val maxExpandedWidthDp = (screenWidthDp - 24).coerceAtLeast(240).dp
 
     LaunchedEffect(interactionTick, isCompact) {
         isDimmed = false
         if (!isCompact) {
-            delay(4000L)
+            delay(4500L)
             onAutoCollapse()
             isDimmed = true
         } else {
@@ -906,209 +1127,193 @@ private fun FloatingControlPill(
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xE6111827))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            // Isolated drag handle + status indicator: NEVER wraps action buttons!
-            // Movement < 16dp registers as Tap (toggle compact/expanded); >= 16dp drags pill.
+        if (isCompact) {
             Box(
                 modifier = Modifier
-                    .size(if (isCompact) 42.dp else 40.dp)
+                    .size(46.dp)
                     .clip(CircleShape)
-                    .pointerInput(dragThresholdPx) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var isDragging = false
-                            var totalDx = 0f
-                            var totalDy = 0f
-                            var prevPos = down.position
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull()
-                                    ?: break
-                                if (!change.pressed) {
-                                    if (isDragging) {
-                                        onDragEnd()
-                                    } else {
-                                        onToggleCompact()
-                                    }
-                                    break
-                                }
-                                val delta = change.position - prevPos
-                                prevPos = change.position
-                                totalDx += delta.x
-                                totalDy += delta.y
-
-                                if (!isDragging && hypot(totalDx, totalDy) >= dragThresholdPx) {
-                                    isDragging = true
-                                }
-                                if (isDragging) {
-                                    change.consume()
-                                    onDrag(delta.x, delta.y)
-                                }
-                            }
-                        }
-                    },
+                    .background(Color(0xE6111827))
+                    .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                    .pointerInteropFilter { event -> onHandleTouch(event) },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier.size(24.dp),
-                    contentAlignment = Alignment.Center,
+                PillStatusDot(status = status)
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = maxExpandedWidthDp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xEE111827))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // Row 1: Primary actions (6 fixed 40dp items -> ~256dp, always fits 360dp Portrait!)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (status == PillStatus.TRANSLATING) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = Color(0xFF38BDF8),
-                            strokeWidth = 2.dp,
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .pointerInteropFilter { event -> onHandleTouch(event) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PillStatusDot(status = status)
+                    }
+
+                    IconButton(
+                        onClick = onForceTranslate,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = stringResource(R.string.cd_force_translate),
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(20.dp),
                         )
-                    } else {
-                        val dotColor = when (status) {
-                            PillStatus.PAUSED -> Color(0xFF9CA3AF)
-                            PillStatus.WAITING -> Color(0xFFF59E0B)
-                            PillStatus.ACTIVE -> Color(0xFF22C55E)
-                            PillStatus.TRANSLATING -> Color(0xFF38BDF8)
-                            PillStatus.ERROR -> Color(0xFFEF4444)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(dotColor),
+                    }
+
+                    IconButton(
+                        onClick = onTogglePeek,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (isPeeking) Color(0xFF2563EB) else Color.Transparent),
+                    ) {
+                        Icon(
+                            imageVector = if (isPeeking) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = stringResource(R.string.cd_toggle_peek),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onClearScreen,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LayersClear,
+                            contentDescription = stringResource(R.string.cd_clear_screen),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onTogglePause,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = stringResource(
+                                if (isPaused) R.string.cd_resume else R.string.cd_pause,
+                            ),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    // Always-visible 1-tap red Close/Stop button on the right
+                    IconButton(
+                        onClick = onStop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFDC2626)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cd_stop),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
-            }
 
-            if (!isCompact) {
-                Box(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF1E293B))
-                        .border(0.5.dp, Color(0x44FFFFFF), RoundedCornerShape(12.dp))
-                        .clickable(onClick = onCycleLanguage)
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center,
+                // Row 2: Quick chips (Language + Reading Zone) + Inspector + compact status badge
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = activeLanguageTag,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1E293B))
+                            .border(0.5.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp))
+                            .clickable(onClick = onCycleLanguage)
+                            .padding(horizontal = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = activeLanguageTag,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (readingZoneTag == "Full") Color(0xFF1E3A5F) else Color(0xFF1E293B))
-                        .border(0.5.dp, Color(0x44FFFFFF), RoundedCornerShape(12.dp))
-                        .clickable(onClick = onToggleReadingZone)
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = readingZoneTag,
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (readingZoneTag == "Full") Color(0xFF1E3A5F) else Color(0xFF1E293B))
+                            .border(0.5.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleReadingZone)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = readingZoneTag,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
 
-                IconButton(
-                    onClick = onForceTranslate,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = stringResource(R.string.cd_force_translate),
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                    IconButton(
+                        onClick = onOpenDebug,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1E293B)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = stringResource(R.string.cd_debug_inspector),
+                            tint = Color(0xFFCBD5E1),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
 
-                IconButton(
-                    onClick = onTogglePeek,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (isPeeking) Color(0xFF2563EB) else Color.Transparent),
-                ) {
-                    Icon(
-                        imageVector = if (isPeeking) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = stringResource(R.string.cd_toggle_peek),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = onClearScreen,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LayersClear,
-                        contentDescription = stringResource(R.string.cd_clear_screen),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenDebug,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = stringResource(R.string.cd_debug_inspector),
-                        tint = Color(0xFFCBD5E1),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = onTogglePause,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape),
-                ) {
-                    Icon(
-                        imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        contentDescription = stringResource(
-                            if (isPaused) R.string.cd_resume else R.string.cd_pause,
-                        ),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = onStop,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.cd_stop),
-                        tint = Color(0xFFFCA5A5),
-                        modifier = Modifier.size(20.dp),
-                    )
+                    if (engineBadge.isNotBlank()) {
+                        val isErrorBadge = engineBadge.startsWith("A11y Cap", ignoreCase = true) ||
+                            engineBadge.startsWith("Capture err", ignoreCase = true) ||
+                            engineBadge.startsWith("Blocked:", ignoreCase = true) ||
+                            engineBadge.startsWith("Pack missing", ignoreCase = true) ||
+                            engineBadge.startsWith("Need internet", ignoreCase = true)
+                        Text(
+                            text = engineBadge
+                                .replace("Sharp OCR (ONNX)", "Sharp")
+                                .replace("Fast OCR (ML Kit)", "Fast"),
+                            color = if (isErrorBadge) Color(0xFFFCA5A5) else Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
                 }
             }
         }
@@ -1125,21 +1330,35 @@ private fun FloatingControlPill(
                     .border(0.5.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp))
                     .padding(horizontal = 10.dp, vertical = 3.dp),
             )
-        } else if (!isCompact && engineBadge.isNotBlank()) {
-            val isErrorBadge = engineBadge.startsWith("A11y Cap", ignoreCase = true) ||
-                engineBadge.startsWith("Capture err", ignoreCase = true) ||
-                engineBadge.startsWith("Blocked:", ignoreCase = true) ||
-                engineBadge.startsWith("Pack missing", ignoreCase = true) ||
-                engineBadge.startsWith("Need internet", ignoreCase = true)
-            Text(
-                text = engineBadge,
-                color = if (isErrorBadge) Color(0xFFFCA5A5) else Color(0xFFE2E8F0),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+        }
+    }
+}
+
+@Composable
+private fun PillStatusDot(status: PillStatus) {
+    Box(
+        modifier = Modifier.size(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (status == PillStatus.TRANSLATING) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                color = Color(0xFF38BDF8),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            val dotColor = when (status) {
+                PillStatus.PAUSED -> Color(0xFF9CA3AF)
+                PillStatus.WAITING -> Color(0xFFF59E0B)
+                PillStatus.ACTIVE -> Color(0xFF22C55E)
+                PillStatus.TRANSLATING -> Color(0xFF38BDF8)
+                PillStatus.ERROR -> Color(0xFFEF4444)
+            }
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xE6111827))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
             )
         }
     }
