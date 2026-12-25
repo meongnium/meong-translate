@@ -37,6 +37,7 @@ import com.comiclivetranslate.app.domain.detector.TrackerAction
 import com.comiclivetranslate.app.domain.detector.TranslationRenderGuard
 import com.comiclivetranslate.app.domain.model.CaptureSessionState
 import com.comiclivetranslate.app.domain.model.ModelDownloadState
+import com.comiclivetranslate.app.domain.model.OcrEngineMode
 import com.comiclivetranslate.app.domain.model.PillStatus
 import com.comiclivetranslate.app.domain.model.ReadingZonePreset
 import com.comiclivetranslate.app.domain.model.SourceLanguage
@@ -74,8 +75,9 @@ class LiveTranslateService : Service() {
 
     private var captureBackend: CaptureBackend = CaptureBackend.ACCESSIBILITY_SCREENSHOT
     private var currentLanguage: SourceLanguage = SourceLanguage.JAPANESE
-    private var readingZonePreset: ReadingZonePreset = ReadingZonePreset.BROWSER_ADAPTIVE
-    private var topCropPercent: Int = SettingsRepository.DEFAULT_BROWSER_TOP_CROP_PERCENT
+    private var ocrEngineMode: OcrEngineMode = OcrEngineMode.FAST_MLKIT
+    private var readingZonePreset: ReadingZonePreset = ReadingZonePreset.FULLSCREEN
+    private var topCropPercent: Int = 0
     private var bottomCropPercent: Int = 0
 
     private var isPaused: Boolean = false
@@ -127,6 +129,7 @@ class LiveTranslateService : Service() {
             onTogglePeek = { togglePeekMode() },
             onTogglePause = { togglePause() },
             onCycleLanguage = { cycleReadyLanguage() },
+            onToggleReadingZone = { toggleReadingZonePreset() },
             onPillPositionSaved = { onRight, yFraction ->
                 serviceScope.launch {
                     appContainer.settingsRepository.savePillPosition(onRight, yFraction)
@@ -364,6 +367,7 @@ class LiveTranslateService : Service() {
             var initialized = false
             appContainer.settingsRepository.settingsFlow.collect { settings ->
                 val languageChanged = initialized && settings.sourceLanguage != currentLanguage
+                val ocrModeChanged = initialized && settings.ocrEngineMode != ocrEngineMode
                 val cropChanged = initialized && (
                     settings.readingZonePreset != readingZonePreset ||
                         settings.topCropPercent != topCropPercent ||
@@ -378,11 +382,13 @@ class LiveTranslateService : Service() {
                 }
 
                 currentLanguage = settings.sourceLanguage
+                ocrEngineMode = settings.ocrEngineMode
                 readingZonePreset = settings.readingZonePreset
                 topCropPercent = settings.topCropPercent
                 bottomCropPercent = settings.bottomCropPercent
                 stabilityTracker.settleDelayMs = settings.settleDelayMs
                 overlayController.updateActiveLanguage(currentLanguage)
+                overlayController.updateReadingZonePreset(readingZonePreset)
                 overlayController.updateFontScale(settings.fontScalePercent / 100f)
                 initialized = true
 
@@ -391,8 +397,8 @@ class LiveTranslateService : Service() {
                     overlayController.showCropPreview(cropTop, cropBottom)
                 }
 
-                if ((languageChanged || cropChanged) && !isPaused && !isOwnAppForeground) {
-                    Log.d(TAG, "HOT_SWAP lang=${currentLanguage.code} cropChanged=$cropChanged")
+                if ((languageChanged || cropChanged || ocrModeChanged) && !isPaused && !isOwnAppForeground) {
+                    Log.d(TAG, "HOT_SWAP lang=${currentLanguage.code} ocr=${ocrEngineMode.key} cropChanged=$cropChanged")
                     renderGuard.invalidate()
                     translationJob?.cancel()
                     settleTimerJob?.cancel()
@@ -402,7 +408,7 @@ class LiveTranslateService : Service() {
                     accessibilityCaptureController.guard.clearLastCleanFrame()
                     lastOverlayHiddenTimeNs = overlayController.hideBubblesImmediately()
                     stabilityTracker.reset()
-                    if (languageChanged) {
+                    if (languageChanged || ocrModeChanged) {
                         scheduleSettleTimer(delayOverrideMs = HOT_SWAP_RESCAN_DELAY_MS)
                     } else {
                         stabilityTracker.requestForceTranslate()
@@ -553,6 +559,26 @@ class LiveTranslateService : Service() {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    private fun toggleReadingZonePreset() {
+        val next = if (readingZonePreset == ReadingZonePreset.FULLSCREEN) {
+            ReadingZonePreset.BROWSER_ADAPTIVE
+        } else {
+            ReadingZonePreset.FULLSCREEN
+        }
+        val (screenW, screenH) = activeScreenSize()
+        val isPortrait = screenH >= screenW
+        val pct = next.resolveTopCropPercent(isPortrait, 0)
+        val toast = if (next == ReadingZonePreset.FULLSCREEN) {
+            "Crop: Fullscreen (0%)"
+        } else {
+            "Crop: Browser (${pct}%)"
+        }
+        overlayController.showPillToast(toast)
+        serviceScope.launch {
+            appContainer.settingsRepository.selectReadingZonePreset(next)
+        }
+    }
+
     private fun cycleReadyLanguage() {
         val next = SourceLanguage.nextReadyLanguage(
             current = currentLanguage,
@@ -654,6 +680,7 @@ class LiveTranslateService : Service() {
                         translationEngine.translateFrame(
                             bitmap = outcome.crop.bitmap,
                             sourceLanguage = currentLanguage,
+                            ocrEngineMode = ocrEngineMode,
                             recentRenderedEnglish = lastRenderedEnglishTexts,
                         )
                     } finally {
@@ -775,6 +802,7 @@ class LiveTranslateService : Service() {
                 translationEngine.translateFrame(
                     bitmap = captured.bitmap,
                     sourceLanguage = currentLanguage,
+                    ocrEngineMode = ocrEngineMode,
                     recentRenderedEnglish = lastRenderedEnglishTexts,
                 )
             } finally {

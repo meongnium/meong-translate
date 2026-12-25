@@ -83,6 +83,7 @@ import com.comiclivetranslate.app.R
 import com.comiclivetranslate.app.domain.detector.NormalizedRect
 import com.comiclivetranslate.app.domain.grouping.BubbleLayoutResolver
 import com.comiclivetranslate.app.domain.model.PillStatus
+import com.comiclivetranslate.app.domain.model.ReadingZonePreset
 import com.comiclivetranslate.app.domain.model.ScanDebugEntry
 import com.comiclivetranslate.app.domain.model.SourceLanguage
 import com.comiclivetranslate.app.domain.model.TranslatedBubble
@@ -106,6 +107,7 @@ class OverlayController(
     private val onTogglePeek: () -> Unit,
     private val onTogglePause: () -> Unit,
     private val onCycleLanguage: () -> Unit,
+    private val onToggleReadingZone: () -> Unit,
     private val onPillPositionSaved: (onRight: Boolean, yFraction: Float) -> Unit,
     private val onStop: () -> Unit,
 ) {
@@ -135,6 +137,7 @@ class OverlayController(
     private var interactionTick by mutableIntStateOf(0)
     private var engineBadge by mutableStateOf("")
     private var activeLanguage by mutableStateOf(SourceLanguage.JAPANESE)
+    private var readingZonePreset by mutableStateOf(ReadingZonePreset.FULLSCREEN)
     private var fontScale by mutableFloatStateOf(1.0f)
     private var pillToastMessage by mutableStateOf<String?>(null)
     private var pillToastTick by mutableIntStateOf(0)
@@ -207,6 +210,12 @@ class OverlayController(
     fun updateActiveLanguage(language: SourceLanguage) {
         runOnMain {
             activeLanguage = language
+        }
+    }
+
+    fun updateReadingZonePreset(preset: ReadingZonePreset) {
+        runOnMain {
+            readingZonePreset = preset
         }
     }
 
@@ -487,6 +496,7 @@ class OverlayController(
                     isPeeking = isPeeking,
                     isCompact = isCompact,
                     activeLanguageTag = activeLanguage.shortTag,
+                    readingZoneTag = if (readingZonePreset == ReadingZonePreset.FULLSCREEN) "Full" else "Web",
                     engineBadge = engineBadge,
                     toastMessage = pillToastMessage,
                     toastTick = pillToastTick,
@@ -506,6 +516,10 @@ class OverlayController(
                     onCycleLanguage = {
                         bumpInteraction()
                         onCycleLanguage()
+                    },
+                    onToggleReadingZone = {
+                        bumpInteraction()
+                        onToggleReadingZone()
                     },
                     onForceTranslate = {
                         bumpInteraction()
@@ -739,6 +753,7 @@ private fun TranslationOverlayLayer(
                 contentAlignment = Alignment.Center,
             ) {
                 AutoFitComicText(
+                    bubbleId = bubble.id,
                     text = bubble.translatedText,
                     textColor = Color(bubble.textColor),
                     estimatedLineHeightPx = bubble.estimatedLineHeightPx,
@@ -768,6 +783,7 @@ private fun TranslationOverlayLayer(
 
 @Composable
 private fun AutoFitComicText(
+    bubbleId: String,
     text: String,
     textColor: Color,
     estimatedLineHeightPx: Int,
@@ -787,7 +803,7 @@ private fun AutoFitComicText(
         val targetMaxSp = (with(density) { (estimatedLineHeightPx * 0.90f).toSp().value } * fontScale)
             .coerceIn(minSp + 2f, 34f)
 
-        val fittedFontSize = remember(text, maxWidthPx, maxHeightPx, targetMaxSp, minSp) {
+        val fittedFontSize = remember(bubbleId, text, maxWidthPx, maxHeightPx, targetMaxSp, minSp) {
             var low = minSp
             var high = targetMaxSp
             var best = (16f * fontScale).coerceIn(minSp, targetMaxSp)
@@ -834,6 +850,7 @@ private fun FloatingControlPill(
     isPeeking: Boolean,
     isCompact: Boolean,
     activeLanguageTag: String,
+    readingZoneTag: String,
     engineBadge: String,
     toastMessage: String?,
     toastTick: Int,
@@ -845,6 +862,7 @@ private fun FloatingControlPill(
     onDragEnd: () -> Unit,
     onIdleTimeout: () -> Unit,
     onCycleLanguage: () -> Unit,
+    onToggleReadingZone: () -> Unit,
     onForceTranslate: () -> Unit,
     onTogglePeek: () -> Unit,
     onClearScreen: () -> Unit,
@@ -985,6 +1003,24 @@ private fun FloatingControlPill(
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (readingZoneTag == "Full") Color(0xFF1E3A5F) else Color(0xFF1E293B))
+                        .border(0.5.dp, Color(0x44FFFFFF), RoundedCornerShape(12.dp))
+                        .clickable(onClick = onToggleReadingZone)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = readingZoneTag,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
 

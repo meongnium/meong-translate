@@ -287,7 +287,7 @@ class AccessibilityScreenshotController(
 
     companion object {
         private const val TAG = "ComicLiveTranslate"
-        private const val MAX_OCR_WIDTH_PX = 1200
-        private const val MAX_OCR_HEIGHT_PX = 2000
+        private const val MAX_OCR_WIDTH_PX = 1280
+        private const val MAX_OCR_HEIGHT_PX = 2400
     }
 }

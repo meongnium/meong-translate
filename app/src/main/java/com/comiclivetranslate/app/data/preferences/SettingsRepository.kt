@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.comiclivetranslate.app.domain.detector.ScreenStabilityTracker
+import com.comiclivetranslate.app.domain.model.OcrEngineMode
 import com.comiclivetranslate.app.domain.model.ReadingZonePreset
 import com.comiclivetranslate.app.domain.model.SourceLanguage
 import kotlinx.coroutines.flow.Flow
@@ -22,9 +23,10 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 data class UserSettings(
     val sourceLanguage: SourceLanguage = SourceLanguage.JAPANESE,
+    val ocrEngineMode: OcrEngineMode = OcrEngineMode.FAST_MLKIT,
     val settleDelayMs: Long = ScreenStabilityTracker.DEFAULT_SETTLE_DELAY_MS,
-    val readingZonePreset: ReadingZonePreset = ReadingZonePreset.BROWSER_ADAPTIVE,
-    val topCropPercent: Int = SettingsRepository.DEFAULT_BROWSER_TOP_CROP_PERCENT,
+    val readingZonePreset: ReadingZonePreset = ReadingZonePreset.FULLSCREEN,
+    val topCropPercent: Int = 0,
     val bottomCropPercent: Int = 0,
     val fontScalePercent: Int = SettingsRepository.DEFAULT_FONT_SCALE_PERCENT,
     val pillOnRight: Boolean = false,
@@ -36,6 +38,7 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val SOURCE_LANGUAGE = stringPreferencesKey("source_language")
+        val OCR_ENGINE_MODE = stringPreferencesKey("ocr_engine_mode")
         val SETTLE_DELAY_MS = longPreferencesKey("settle_delay_ms")
         val READING_ZONE_PRESET = stringPreferencesKey("reading_zone_preset")
         val TOP_CROP_PERCENT = intPreferencesKey("top_crop_percent")
@@ -48,9 +51,10 @@ class SettingsRepository(private val context: Context) {
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
         val language = SourceLanguage.fromCode(prefs[Keys.SOURCE_LANGUAGE])
+        val ocrMode = OcrEngineMode.fromKey(prefs[Keys.OCR_ENGINE_MODE])
         val delay = (prefs[Keys.SETTLE_DELAY_MS] ?: ScreenStabilityTracker.DEFAULT_SETTLE_DELAY_MS)
             .coerceIn(ScreenStabilityTracker.MIN_SETTLE_DELAY_MS, ScreenStabilityTracker.MAX_SETTLE_DELAY_MS)
-        val topCrop = (prefs[Keys.TOP_CROP_PERCENT] ?: DEFAULT_BROWSER_TOP_CROP_PERCENT)
+        val topCrop = (prefs[Keys.TOP_CROP_PERCENT] ?: 0)
             .coerceIn(0, MAX_TOP_CROP_PERCENT)
         val bottomCrop = (prefs[Keys.BOTTOM_CROP_PERCENT] ?: 0)
             .coerceIn(0, MAX_BOTTOM_CROP_PERCENT)
@@ -63,6 +67,7 @@ class SettingsRepository(private val context: Context) {
         val compatibilityMp = prefs[Keys.COMPATIBILITY_MEDIA_PROJECTION] ?: false
         UserSettings(
             sourceLanguage = language,
+            ocrEngineMode = ocrMode,
             settleDelayMs = delay,
             readingZonePreset = preset,
             topCropPercent = topCrop,
@@ -72,6 +77,12 @@ class SettingsRepository(private val context: Context) {
             pillYFraction = pillYFraction,
             compatibilityMediaProjection = compatibilityMp,
         )
+    }
+
+    suspend fun setOcrEngineMode(mode: OcrEngineMode) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.OCR_ENGINE_MODE] = mode.key
+        }
     }
 
     suspend fun setSourceLanguage(language: SourceLanguage) {

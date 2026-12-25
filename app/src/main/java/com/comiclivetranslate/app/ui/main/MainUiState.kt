@@ -7,6 +7,8 @@ import com.comiclivetranslate.app.data.preferences.SettingsRepository
 import com.comiclivetranslate.app.domain.detector.ScreenStabilityTracker
 import com.comiclivetranslate.app.domain.model.CaptureSessionState
 import com.comiclivetranslate.app.domain.model.ModelDownloadState
+import com.comiclivetranslate.app.domain.model.OcrEngineMode
+import com.comiclivetranslate.app.domain.model.OcrScript
 import com.comiclivetranslate.app.domain.model.ReadingZonePreset
 import com.comiclivetranslate.app.domain.model.SourceLanguage
 
@@ -31,11 +33,13 @@ data class MainUiState(
     val supportsAccessibilityCapture: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
     val compatibilityMediaProjection: Boolean = false,
     val sourceLanguage: SourceLanguage = SourceLanguage.JAPANESE,
+    val ocrEngineMode: OcrEngineMode = OcrEngineMode.FAST_MLKIT,
     val allModelStates: Map<SourceLanguage, ModelDownloadState> = emptyMap(),
+    val onnxScriptStates: Map<OcrScript, ModelDownloadState> = emptyMap(),
     val settleDelayMs: Long = ScreenStabilityTracker.DEFAULT_SETTLE_DELAY_MS,
     val fontScalePercent: Int = SettingsRepository.DEFAULT_FONT_SCALE_PERCENT,
-    val readingZonePreset: ReadingZonePreset = ReadingZonePreset.BROWSER_ADAPTIVE,
-    val topCropPercent: Int = SettingsRepository.DEFAULT_BROWSER_TOP_CROP_PERCENT,
+    val readingZonePreset: ReadingZonePreset = ReadingZonePreset.FULLSCREEN,
+    val topCropPercent: Int = 0,
     val bottomCropPercent: Int = 0,
     val sessionState: CaptureSessionState = CaptureSessionState.STOPPED,
     val isTranslating: Boolean = false,
@@ -68,6 +72,9 @@ sealed interface MainUiEvent {
     data object RequestAccessibilitySettings : MainUiEvent
     data object RequestBatteryOptimizationSettings : MainUiEvent
     data class SelectSourceLanguage(val language: SourceLanguage) : MainUiEvent
+    data class SelectOcrEngineMode(val mode: OcrEngineMode) : MainUiEvent
+    data class DownloadOnnxScript(val script: OcrScript) : MainUiEvent
+    data class DeleteOnnxScript(val script: OcrScript) : MainUiEvent
     data class DownloadModel(val language: SourceLanguage) : MainUiEvent
     data class DeleteModel(val language: SourceLanguage) : MainUiEvent
     data class ChangeSettleDelay(val delayMs: Long) : MainUiEvent

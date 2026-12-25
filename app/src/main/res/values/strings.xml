@@ -104,6 +104,11 @@
     <string name="debug_inspector_title">Last Scan Inspector</string>
     <string name="debug_inspector_empty">No text translated on the last scan.</string>
 
+    <string name="section_ocr_engine">OCR engine (on-device)</string>
+    <string name="ocr_fast_mlkit">Fast (ML Kit)</string>
+    <string name="ocr_sharp_onnx">Sharp (PP-OCRv5)</string>
+    <string name="ocr_sharp_caption">Sharper on italic/bold comic fonts. Falls back to Fast OCR if a script pack is not downloaded.</string>
+
     <string name="section_about_updates">About &amp; updates</string>
     <string name="app_version_label">Meong Translate v%1$s</string>
     <string name="action_check_updates">Check for Updates</string>

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.comiclivetranslate.app.AppContainer
+import com.comiclivetranslate.app.data.ocr.OnnxOcrModelManager
 import com.comiclivetranslate.app.data.preferences.SettingsRepository
 import com.comiclivetranslate.app.data.state.ServiceStateHolder
 import com.comiclivetranslate.app.data.translation.MlKitModelManager
@@ -30,6 +31,7 @@ private data class PermissionSnapshot(
 class MainViewModel(
     private val settingsRepository: SettingsRepository,
     private val modelManager: MlKitModelManager,
+    private val onnxModelManager: OnnxOcrModelManager,
     private val serviceStateHolder: ServiceStateHolder,
     private val updateChecker: UpdateChecker,
 ) : ViewModel() {
@@ -48,10 +50,11 @@ class MainViewModel(
         ) { perm, a11yConnected, settings -> Triple(perm, a11yConnected, settings) },
         combine(
             modelManager.modelStates,
+            onnxModelManager.scriptStates,
             serviceStateHolder.state,
             updateState,
-        ) { models, runtime, upd -> Triple(models, runtime, upd) },
-    ) { (perm, a11yConnected, settings), (models, runtime, upd) ->
+        ) { models, onnxModels, runtime, upd -> Quad(models, onnxModels, runtime, upd) },
+    ) { (perm, a11yConnected, settings), (models, onnxModels, runtime, upd) ->
         MainUiState(
             overlayPermissionGranted = perm.overlayGranted,
             notificationPermissionGranted = perm.notificationGranted,
@@ -60,7 +63,9 @@ class MainViewModel(
             isIgnoringBatteryOptimizations = perm.ignoringBatteryOptimizations,
             compatibilityMediaProjection = settings.compatibilityMediaProjection,
             sourceLanguage = settings.sourceLanguage,
+            ocrEngineMode = settings.ocrEngineMode,
             allModelStates = models,
+            onnxScriptStates = onnxModels,
             settleDelayMs = settings.settleDelayMs,
             fontScalePercent = settings.fontScalePercent,
             readingZonePreset = settings.readingZonePreset,
@@ -80,6 +85,7 @@ class MainViewModel(
     init {
         viewModelScope.launch {
             modelManager.refreshAllStates()
+            onnxModelManager.refreshAllStates()
         }
     }
 
@@ -111,6 +117,22 @@ class MainViewModel(
                 viewModelScope.launch {
                     settingsRepository.setSourceLanguage(event.language)
                     modelManager.refreshAllStates()
+                }
+            }
+            is MainUiEvent.SelectOcrEngineMode -> {
+                viewModelScope.launch {
+                    settingsRepository.setOcrEngineMode(event.mode)
+                    onnxModelManager.refreshAllStates()
+                }
+            }
+            is MainUiEvent.DownloadOnnxScript -> {
+                viewModelScope.launch {
+                    onnxModelManager.downloadScriptPack(event.script)
+                }
+            }
+            is MainUiEvent.DeleteOnnxScript -> {
+                viewModelScope.launch {
+                    onnxModelManager.deleteScriptPack(event.script)
                 }
             }
             is MainUiEvent.DownloadModel -> {
@@ -202,6 +224,7 @@ class MainViewModel(
                     return MainViewModel(
                         settingsRepository = container.settingsRepository,
                         modelManager = container.modelManager,
+                        onnxModelManager = container.onnxModelManager,
                         serviceStateHolder = container.serviceStateHolder,
                         updateChecker = container.updateChecker,
                     ) as T
@@ -209,3 +232,5 @@ class MainViewModel(
             }
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

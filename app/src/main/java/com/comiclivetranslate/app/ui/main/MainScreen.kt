@@ -58,9 +58,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.comiclivetranslate.app.R
+import com.comiclivetranslate.app.data.ocr.OnnxOcrModelManager
 import com.comiclivetranslate.app.data.translation.MlKitModelManager
 import com.comiclivetranslate.app.domain.model.CaptureSessionState
 import com.comiclivetranslate.app.domain.model.ModelDownloadState
+import com.comiclivetranslate.app.domain.model.OcrEngineMode
+import com.comiclivetranslate.app.domain.model.OcrScript
 import com.comiclivetranslate.app.domain.model.ReadingZonePreset
 import com.comiclivetranslate.app.domain.model.SourceLanguage
 import kotlinx.coroutines.delay
@@ -140,6 +143,14 @@ fun MainScreen(
                 LanguageSection(
                     selectedLanguage = state.sourceLanguage,
                     onSelectLanguage = { onEvent(MainUiEvent.SelectSourceLanguage(it)) },
+                )
+
+                OcrEngineSection(
+                    ocrEngineMode = state.ocrEngineMode,
+                    onnxScriptStates = state.onnxScriptStates,
+                    onSelectMode = { onEvent(MainUiEvent.SelectOcrEngineMode(it)) },
+                    onDownloadScript = { onEvent(MainUiEvent.DownloadOnnxScript(it)) },
+                    onDeleteScript = { onEvent(MainUiEvent.DeleteOnnxScript(it)) },
                 )
 
                 OfflinePackManagerSection(
@@ -484,6 +495,116 @@ private fun LanguageSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OcrEngineSection(
+    ocrEngineMode: OcrEngineMode,
+    onnxScriptStates: Map<OcrScript, ModelDownloadState>,
+    onSelectMode: (OcrEngineMode) -> Unit,
+    onDownloadScript: (OcrScript) -> Unit,
+    onDeleteScript: (OcrScript) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionLabel(text = stringResource(R.string.section_ocr_engine))
+
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = ocrEngineMode == OcrEngineMode.FAST_MLKIT,
+                onClick = { onSelectMode(OcrEngineMode.FAST_MLKIT) },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+            ) {
+                Text(text = stringResource(R.string.ocr_fast_mlkit))
+            }
+            SegmentedButton(
+                selected = ocrEngineMode == OcrEngineMode.SHARP_ONNX,
+                onClick = { onSelectMode(OcrEngineMode.SHARP_ONNX) },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+            ) {
+                Text(text = stringResource(R.string.ocr_sharp_onnx))
+            }
+        }
+
+        if (ocrEngineMode == OcrEngineMode.SHARP_ONNX) {
+            Text(
+                text = stringResource(R.string.ocr_sharp_caption),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OcrScript.entries.forEach { script ->
+                val spec = OnnxOcrModelManager.specFor(script)
+                val state = onnxScriptStates[script] ?: ModelDownloadState.Checking
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = spec.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            val statusText = when (state) {
+                                ModelDownloadState.Checking -> stringResource(R.string.model_status_checking)
+                                ModelDownloadState.Downloaded -> stringResource(
+                                    R.string.pack_status_ready,
+                                    spec.estimatedTotalMb,
+                                )
+                                ModelDownloadState.NotDownloaded -> stringResource(
+                                    R.string.pack_status_not_downloaded,
+                                    spec.estimatedTotalMb,
+                                )
+                                ModelDownloadState.Downloading -> stringResource(R.string.model_status_downloading)
+                                is ModelDownloadState.Error -> stringResource(R.string.model_status_error, state.message)
+                            }
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when (state) {
+                                    ModelDownloadState.Downloaded -> MaterialTheme.colorScheme.primary
+                                    is ModelDownloadState.Error -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+
+                        when (state) {
+                            ModelDownloadState.Downloaded -> {
+                                IconButton(onClick = { onDeleteScript(script) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = stringResource(R.string.action_delete),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                            ModelDownloadState.NotDownloaded -> {
+                                FilledTonalButton(onClick = { onDownloadScript(script) }) {
+                                    Text(text = stringResource(R.string.action_download))
+                                }
+                            }
+                            is ModelDownloadState.Error -> {
+                                FilledTonalButton(onClick = { onDownloadScript(script) }) {
+                                    Text(text = stringResource(R.string.action_retry))
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    if (state is ModelDownloadState.Downloading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    }
+                }
+            }
+        }
     }
 }
 

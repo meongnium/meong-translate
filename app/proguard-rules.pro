@@ -20,6 +20,10 @@
 # --- AndroidX DataStore ---
 -keep class androidx.datastore.** { *; }
 
+# --- ONNX Runtime Android (PP-OCRv5 Mobile) ---
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+
 # --- Privacy: Strip debug & verbose logs in release builds ---
 -assumenosideeffects class android.util.Log {
     public static int v(...);

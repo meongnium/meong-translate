@@ -29,6 +29,7 @@ enum class ReadingZonePreset(val key: String) {
         fun fromKey(key: String?, fallbackTop: Int, fallbackBottom: Int): ReadingZonePreset {
             entries.firstOrNull { it.key == key }?.let { return it }
             return when {
+                key == null -> FULLSCREEN
                 fallbackTop == 0 && fallbackBottom == 0 -> FULLSCREEN
                 fallbackTop == BROWSER_LANDSCAPE_TOP_PERCENT && fallbackBottom == 0 -> BROWSER_ADAPTIVE
                 fallbackTop == BROWSER_PORTRAIT_TOP_PERCENT && fallbackBottom == 0 -> BROWSER_ADAPTIVE

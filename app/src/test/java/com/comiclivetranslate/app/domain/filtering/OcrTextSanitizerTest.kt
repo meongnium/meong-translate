@@ -8,22 +8,44 @@ class OcrTextSanitizerTest {
 
     @Test
     fun `fixes digit 0 and 1 inside Spanish alphabetic comic words`() {
+        assertEquals("A SALVO.", OcrTextSanitizer.sanitize("A SALV0.", SourceLanguage.SPANISH))
+        assertEquals("LO SÉ", OcrTextSanitizer.sanitize("L0 SÉ", SourceLanguage.SPANISH))
+        assertEquals("MI CASA", OcrTextSanitizer.sanitize("M1 CASA", SourceLanguage.SPANISH))
+        assertEquals("salvo", OcrTextSanitizer.sanitize("salv0", SourceLanguage.SPANISH))
+    }
+
+    @Test
+    fun `fixes Spanish inverted exclamation misread as I or l without breaking valid Spanish I-words`() {
+        assertEquals("¡VAYA!", OcrTextSanitizer.sanitize("IVAYA!", SourceLanguage.SPANISH))
+        assertEquals("¡NO!", OcrTextSanitizer.sanitize("INO!", SourceLanguage.SPANISH))
+        assertEquals("¡PERO!", OcrTextSanitizer.sanitize("IPERO!", SourceLanguage.SPANISH))
+        assertEquals("¡QUÉ!", OcrTextSanitizer.sanitize("IQUÉ!", SourceLanguage.SPANISH))
+        assertEquals("¡VAYA!", OcrTextSanitizer.sanitize("lVAYA!", SourceLanguage.SPANISH))
+
+        // Valid Spanish words starting with I MUST NOT be corrupted
+        assertEquals("ISLA", OcrTextSanitizer.sanitize("ISLA", SourceLanguage.SPANISH))
+        assertEquals("IDEA!", OcrTextSanitizer.sanitize("IDEA!", SourceLanguage.SPANISH))
+        assertEquals("IGUAL!", OcrTextSanitizer.sanitize("IGUAL!", SourceLanguage.SPANISH))
+        assertEquals("IMPOSIBLE!", OcrTextSanitizer.sanitize("IMPOSIBLE!", SourceLanguage.SPANISH))
+        assertEquals("INCREÍBLE!", OcrTextSanitizer.sanitize("INCREÍBLE!", SourceLanguage.SPANISH))
+        assertEquals("IR", OcrTextSanitizer.sanitize("IR", SourceLanguage.SPANISH))
+    }
+
+    @Test
+    fun `joins hyphenated words across line breaks including unicode dashes`() {
+        assertEquals("MUCHACHO", OcrTextSanitizer.sanitize("MUCHA-\nCHO", SourceLanguage.SPANISH))
         assertEquals(
-            "A SALVO.",
-            OcrTextSanitizer.sanitize("A SALV0.", SourceLanguage.SPANISH),
+            "ELECTRODOMÉSTICOS",
+            OcrTextSanitizer.sanitize("ELECTRODOMÉSTI\u2010\nCOS", SourceLanguage.SPANISH),
         )
-        assertEquals(
-            "LO SÉ",
-            OcrTextSanitizer.sanitize("L0 SÉ", SourceLanguage.SPANISH),
-        )
-        assertEquals(
-            "MI CASA",
-            OcrTextSanitizer.sanitize("M1 CASA", SourceLanguage.SPANISH),
-        )
-        assertEquals(
-            "salvo",
-            OcrTextSanitizer.sanitize("salv0", SourceLanguage.SPANISH),
-        )
+    }
+
+    @Test
+    fun `removes false OCR spaces between Japanese characters and cleans Korean edge noise`() {
+        assertEquals("お前は誰だ!", OcrTextSanitizer.sanitize("お 前 は 誰 だ！", SourceLanguage.JAPANESE))
+        assertEquals("뭐야?", OcrTextSanitizer.sanitize("|뭐야?", SourceLanguage.KOREAN))
+        assertEquals("안녕", OcrTextSanitizer.sanitize("l안녕_", SourceLanguage.KOREAN))
+        assertEquals("3명 VIP", OcrTextSanitizer.sanitize("3명 VIP", SourceLanguage.KOREAN))
     }
 
     @Test
@@ -33,6 +55,9 @@ class OcrTextSanitizerTest {
         assertEquals("03", OcrTextSanitizer.sanitize("03", SourceLanguage.SPANISH))
         assertEquals("24h", OcrTextSanitizer.sanitize("24h", SourceLanguage.SPANISH))
         assertEquals("100km", OcrTextSanitizer.sanitize("100km", SourceLanguage.SPANISH))
-        assertEquals("En 2024 había 195 personas.", OcrTextSanitizer.sanitize("En 2024 había 195 personas.", SourceLanguage.SPANISH))
+        assertEquals(
+            "En 2024 había 195 personas.",
+            OcrTextSanitizer.sanitize("En 2024 había 195 personas.", SourceLanguage.SPANISH),
+        )
     }
 }

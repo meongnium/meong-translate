@@ -41,7 +41,7 @@ fun interface VisualBarrierChecker {
 object TextBlockGrouper {
 
     private val WHITESPACE_REGEX = Regex("[\\r\\n\\t\\s]+")
-    private val HYPHENATED_LINEBREAK_REGEX = Regex("([\\p{L}])[\\-\u2010\u2011]\\s*\\r?\\n\\s*([\\p{L}])")
+    private val HYPHENATED_LINEBREAK_REGEX = Regex("([\\p{L}])[\\-\u2010\u2011\u2013\u2014]\\s*\\r?\\n\\s*([\\p{L}])")
     private val ORPHAN_LEADING_PUNCT_REGEX = Regex("^(?:[,;:·•\\-_]|\\.(?!\\.\\.))+\\s*")
 
     fun group(
@@ -51,7 +51,13 @@ object TextBlockGrouper {
         frameHeight: Int,
         barrierChecker: VisualBarrierChecker? = null,
     ): List<GroupedTextCluster> {
-        val valid = boxes.filter { it.text.isNotBlank() && it.width > 4 && it.height > 4 }
+        val rawValid = boxes.filter { it.text.isNotBlank() && it.width > 4 && it.height > 4 }
+        if (rawValid.isEmpty()) return emptyList()
+        val valid = if (sourceLanguage == SourceLanguage.JAPANESE) {
+            filterJapaneseFurigana(rawValid)
+        } else {
+            rawValid
+        }
         if (valid.isEmpty()) return emptyList()
 
         val medianLineHeight = computeMedian(valid.map { it.estimatedLineHeight.coerceAtLeast(12) })
@@ -232,5 +238,44 @@ object TextBlockGrouper {
         if (values.isEmpty()) return 24
         val sorted = values.sorted()
         return sorted[sorted.size / 2]
+    }
+
+    /**
+     * Filters out narrow micro-furigana (kana-only boxes whose narrow dimension is < 45% of
+     * an adjacent Kanji-containing block right beside it) so ruby annotations don't corrupt
+     * the main Japanese dialogue sentence.
+     */
+    private fun filterJapaneseFurigana(boxes: List<RawTextBox>): List<RawTextBox> {
+        if (boxes.size <= 1) return boxes
+        return boxes.filterIndexed { idx, candidate ->
+            if (!isKanaOnly(candidate.text)) return@filterIndexed true
+            val candSize = min(candidate.width, candidate.height)
+            val isFurigana = boxes.indices.any { otherIdx ->
+                if (otherIdx == idx) return@any false
+                val other = boxes[otherIdx]
+                if (!containsKanji(other.text)) return@any false
+                val otherSize = other.estimatedLineHeight.coerceAtLeast(min(other.width, other.height))
+                if (candSize >= (otherSize * 0.45f).toInt()) return@any false
+                val gapX = max(0, max(candidate.left, other.left) - min(candidate.right, other.right))
+                val gapY = max(0, max(candidate.top, other.top) - min(candidate.bottom, other.bottom))
+                gapX <= (otherSize * 0.6f).toInt() && gapY <= (otherSize * 0.6f).toInt()
+            }
+            !isFurigana
+        }
+    }
+
+    private fun isKanaOnly(text: String): Boolean {
+        var hasKana = false
+        for (ch in text) {
+            if (ch.isWhitespace()) continue
+            val isKana = ch in '\u3040'..'\u309F' || ch in '\u30A0'..'\u30FF' || ch == '\u30FC'
+            if (!isKana) return false
+            hasKana = true
+        }
+        return hasKana
+    }
+
+    private fun containsKanji(text: String): Boolean {
+        return text.any { it in '\u4E00'..'\u9FFF' }
     }
 }
