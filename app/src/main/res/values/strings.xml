@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Meong Translate</string>
+
+    <string name="section_permissions">Permissions</string>
+    <string name="permission_overlay_title">Display over other apps</string>
+    <string name="permission_notification_title">Notifications</string>
+    <string name="status_granted">Granted</string>
+    <string name="status_required">Required</string>
+    <string name="action_grant">Grant</string>
+
+    <string name="section_source_language">Source language</string>
+    <string name="target_language_hint">Translates to English on-device</string>
+    <string name="lang_japanese">Japanese</string>
+    <string name="lang_korean">Korean</string>
+    <string name="lang_spanish">Spanish</string>
+
+    <string name="section_offline_model">Offline language packs</string>
+    <string name="pack_manager_summary">%1$d ready • ~%2$d MB</string>
+    <string name="pack_status_ready">Ready • ~%1$d MB</string>
+    <string name="pack_status_not_downloaded">Not downloaded • ~%1$d MB</string>
+    <string name="dialog_delete_pack_title">Delete %1$s pack?</string>
+    <string name="dialog_delete_pack_body">Frees about %1$d MB of device storage. You can re-download anytime.</string>
+    <string name="action_delete">Delete</string>
+
+    <string name="section_font_scale">Bubble font scale</string>
+    <string name="font_scale_value">%1$d%%</string>
+    <string name="font_scale_caption">Adjusts comic translation text size live without restarting</string>
+
+    <string name="permission_battery_title">Battery optimization</string>
+    <string name="battery_status_unrestricted">Unrestricted — keeps Accessibility alive</string>
+    <string name="battery_status_restricted">Allow unrestricted battery so OEM Android keeps Accessibility alive</string>
+    <string name="action_allow">Allow</string>
+    <string name="model_status_checking">Checking local model…</string>
+    <string name="model_status_ready">Ready for offline translation</string>
+    <string name="model_status_missing">Not downloaded yet</string>
+    <string name="model_status_downloading">Downloading language model…</string>
+    <string name="model_status_error">Download failed: %1$s</string>
+    <string name="action_download">Download</string>
+    <string name="action_retry">Retry</string>
+
+    <string name="section_settle_delay">Scroll settle delay</string>
+    <string name="settle_delay_value">%1$.1fs</string>
+    <string name="settle_delay_caption">Translates automatically after the screen stays still</string>
+
+    <string name="action_start_translate">Start Live Translate</string>
+    <string name="action_stop_translate">Stop Live Translate</string>
+    <string name="hint_grant_overlay_first">Grant overlay permission to start</string>
+    <string name="hint_enable_a11y_first">Enable Accessibility to start 1-tap capture without red screen-recording timer</string>
+
+    <string name="session_status_running">Live translation active</string>
+    <string name="session_status_paused">Live translation paused</string>
+
+    <string name="notification_channel_name">Live Translation Service</string>
+    <string name="notification_title">Meong Translate</string>
+    <string name="notification_text_running">Monitoring screen for comic text…</string>
+    <string name="notification_text_paused">Paused — tap Resume to continue</string>
+    <string name="notification_action_pause">Pause</string>
+    <string name="notification_action_resume">Resume</string>
+    <string name="notification_action_stop">Stop</string>
+
+    <string name="dialog_notification_rationale_title">Notification permission</string>
+    <string name="dialog_notification_rationale_body">Notifications keep the live translation service visible and let you pause or stop it anytime.</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_cancel">Cancel</string>
+
+    <string name="cd_pause">Pause translation</string>
+    <string name="cd_resume">Resume translation</string>
+    <string name="cd_stop">Stop translation</string>
+    <string name="cd_force_translate">Translate screen now</string>
+    <string name="cd_toggle_peek">Peek original art</string>
+    <string name="cd_clear_screen">Clear translation overlays</string>
+
+    <string name="section_reading_zone">Reading zone (safe crop)</string>
+    <string name="reading_zone_top">Top margin (browser bar)</string>
+    <string name="reading_zone_bottom">Bottom margin</string>
+    <string name="reading_zone_percent">+%1$d%%</string>
+    <string name="reading_zone_caption">Browser Mode adapts automatically: 10% Portrait / 16% Landscape. Status &amp; nav bars always excluded.</string>
+
+    <string name="qs_tile_label">Meong Translate</string>
+    <string name="qs_tile_subtitle_active">Active</string>
+    <string name="qs_tile_subtitle_paused">Paused</string>
+    <string name="qs_tile_subtitle_off">Off</string>
+
+    <string name="preset_browser_mode">Browser Mode</string>
+    <string name="preset_fullscreen_reader">Fullscreen Reader</string>
+
+    <string name="permission_a11y_title">Accessibility capture &amp; overlay</string>
+    <string name="a11y_status_connected">Active — 1-tap capture, 100% solid overlay &amp; instant scroll</string>
+    <string name="a11y_status_disconnected">Disconnected — toggle OFF &amp; ON in Accessibility settings</string>
+    <string name="status_optional">Enable for 1-tap capture (no red timer), 100% solid boxes &amp; instant scroll</string>
+    <string name="action_enable">Enable</string>
+    <string name="action_reconnect">Fix</string>
+    <string name="a11y_scroll_label">Meong Translate Capture &amp; Scroll</string>
+    <string name="a11y_scroll_description">Detects scroll gestures and captures comic frames on-device for offline translation.</string>
+
+    <string name="compat_capture_title">Compatibility capture (MediaProjection)</string>
+    <string name="compat_capture_caption">Use only for Canvas/OpenGL comic apps that do not emit Accessibility scroll events</string>
+    <string name="compat_capture_applies_next">Applies on next Start</string>
+
+    <string name="cd_debug_inspector">Last scan debug</string>
+    <string name="cd_copy_debug">Copy debug log</string>
+    <string name="cd_close_debug">Close debug</string>
+    <string name="debug_inspector_title">Last Scan Inspector</string>
+    <string name="debug_inspector_empty">No text translated on the last scan.</string>
+
+    <string name="section_about_updates">About &amp; updates</string>
+    <string name="app_version_label">Meong Translate v%1$s</string>
+    <string name="action_check_updates">Check for Updates</string>
+    <string name="action_download_apk">Download APK</string>
+    <string name="update_checking">Checking GitHub Releases…</string>
+    <string name="update_up_to_date">You\'re up to date</string>
+    <string name="update_available">Update available: %1$s</string>
+    <string name="update_no_releases">No releases published yet</string>
+    <string name="update_offline">Offline — connect to check</string>
+    <string name="update_failed">Update check failed: %1$s</string>
+</resources>

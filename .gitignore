@@ -1,0 +1,31 @@
+# Read-only reference repositories & local agent skills
+_references/
+.agents/
+
+# Release signing secrets, env files, & credentials (NEVER commit!)
+.env
+.env.*
+*.env
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+keystore/
+secrets.properties
+google-services.json
+*secret*
+
+# Android / Gradle / Kotlin local caches
+local.properties
+.gradle/
+.kotlin/
+build/
+app/build/
+.idea/
+*.iml
+.DS_Store
+captures/
+.cxx/

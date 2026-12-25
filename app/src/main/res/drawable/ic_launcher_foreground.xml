@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist cat-eared comic speech bubble silhouette -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M31,42 L34,27 L46,36 L62,36 L74,27 L77,42 C78.8,43.4 80,45.6 80,48 L80,62 C80,66.4 76.4,70 72,70 L50,70 L37,80 L37,70 L36,70 C31.6,70 28,66.4 28,62 L28,48 C28,45.6 29.2,43.4 31,42 Z" />
+    <!-- High-contrast translation text bars inside bubble -->
+    <path
+        android:fillColor="#141923"
+        android:pathData="M39,47 L69,47 L69,51.5 L39,51.5 Z M39,56 L58,56 L58,60.5 L39,60.5 Z" />
+    <!-- Subtle warm amber translation spark accent -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M62,56 L69,56 L69,60.5 L62,60.5 Z" />
+</vector>
