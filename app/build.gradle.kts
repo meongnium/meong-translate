@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -27,7 +28,7 @@ val releaseKeyPassword: String? =
         ?: localKeystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
 
 val releaseKeystoreFile = releaseKeystorePath?.let { p ->
-    val f = java.io.File(p)
+    val f = File(p)
     if (f.isAbsolute) f else rootProject.file(p)
 }
 
