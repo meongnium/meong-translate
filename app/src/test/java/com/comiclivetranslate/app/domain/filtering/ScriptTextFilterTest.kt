@@ -56,6 +56,11 @@ class ScriptTextFilterTest {
         assertFalse(ScriptTextFilter.shouldTranslate("TEMPLESCANESP.NET", SourceLanguage.SPANISH))
         assertFalse(ScriptTextFilter.shouldTranslate("Emplesc anespne", SourceLanguage.SPANISH))
         assertFalse(ScriptTextFilter.shouldTranslate("ASURASCANS", SourceLanguage.SPANISH))
+        // Horizontal scanlation promo banners
+        assertFalse(ScriptTextFilter.shouldTranslate("LEE ANTES EN : NEXUSSCANLATION.COM", SourceLanguage.SPANISH))
+        assertFalse(ScriptTextFilter.shouldTranslate("Read before N: Meviissranlation com", SourceLanguage.SPANISH))
+        assertFalse(ScriptTextFilter.shouldTranslate("LEIA ANTES EM MEUSCAN.NET", SourceLanguage.PORTUGUESE))
+        assertFalse(ScriptTextFilter.shouldTranslate("READ FIRST AT OLYMPUSSCANLATION COM", SourceLanguage.SPANISH))
 
         // Extreme vertical Latin bounding box (height > 2.2 * width) on side margin
         assertFalse(

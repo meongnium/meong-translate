@@ -25,14 +25,25 @@ object OcrTextSanitizer {
     private val SPACE_AFTER_INVERTED_PUNCT_REGEX = Regex("([¿¡])\\s+")
     private val MULTI_SPACE_REGEX = Regex("[ \\t]{2,}")
 
-    // Structural Spanish inverted '¡' misread as 'I' or 'l' at clause start
-    private val SPANISH_CLAUSE_START_I_REGEX = Regex("(^|[.?!,]\\s+|[\"'(])([Il])([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑa-záéíóúüñ]*)")
-    private val VALID_SPANISH_I_WORDS = setOf(
+    // Structural Spanish inverted '¡' misread as 'İ', 'J', 'I', 'l', '|', or stray leading quote
+    private val SPANISH_DOTTED_I_REGEX = Regex("(^|\\s|[.?!,\"'(])\\u0130([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)")
+    private val SPANISH_J_CONSONANT_REGEX = Regex(
+        "(^|\\s|[.?!,\"'(])[Jj]([BCDFGHKLMNPQRSTVWXZbcdfghklmnpqrstvwxz][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]*)",
+    )
+    private val SPANISH_CLAUSE_START_EXCL_REGEX = Regex(
+        "(^|[.?!,]\\s+|[\"'(])([JjIl|])([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)",
+    )
+    private val SPANISH_STRAY_LEADING_QUOTE_REGEX = Regex(
+        "(^|\\s|[.?!,])['`]([A-Za-zÁÉÍÓÚÜÑáéíóúüñ][^'`\\r\\n]*!)",
+    )
+    private val VALID_SPANISH_PROTECTED_WORDS = setOf(
         "IR", "ISLA", "ISLAS", "IGUAL", "IGUALES", "IDEA", "IDEAS", "IMPOSIBLE", "INCREÍBLE",
         "INCREIBLE", "IMPORTA", "IMPORTANTE", "INTENTO", "INTENTA", "INTERESA", "IMAGEN",
         "INICIO", "INFIERNO", "IDIOTA", "IDIOTAS", "IGNORA", "ILUSIÓN", "ILUSION", "INVITA",
         "INVIERNO", "IMBÉCIL", "IMBECIL", "INSISTO", "INSTANTE", "INTERIOR", "INÚTIL", "INUTIL",
         "IRA", "IRÉ", "IRE", "IBA", "IBAN", "IDO", "IRSE", "IRME", "IRTE", "IRNOS",
+        "JESÚS", "JESUS", "JOVEN", "JÓVENES", "JOVENES", "JUEGO", "JUEGOS", "JUNTO", "JUNTOS",
+        "JUNTAS", "JUSTO", "JUSTA", "JURO", "JAZZ", "JEAN", "JEANS", "JEEP",
     )
     private val INVALID_SPANISH_I_PREFIXES = setOf(
         "IV", "IQ", "IP", "IT", "IJ", "IK", "IÑ", "IW", "IX", "IY", "IZ",
@@ -41,6 +52,11 @@ object OcrTextSanitizer {
     private val SPANISH_EXCLAMATORY_I_TOKENS = setOf(
         "INO", "IPERO", "IAY", "ISÍ", "ISI", "IDIOS", "IMIRA", "IOYE", "IVEN",
         "IDIME", "IVALE", "ICLARO", "IBASTA", "ICÁLLATE", "ICALLATE", "IESPERA", "ICUIDADO",
+    )
+    private val SPANISH_VOWEL_DIALOGUE_STARTERS = setOf(
+        "ESO", "ESA", "ESE", "ESTE", "ESTA", "ESTO", "ES", "ERES", "ESTÁS", "ESTAS", "ESTOY",
+        "NO", "ALÉJATE", "ALEJATE", "AHORA", "AQUÍ", "AQUI", "ASÍ", "ASI", "AY", "AH", "EH",
+        "OH", "OYE", "OIGA", "ESPERA", "ENTIENDO", "EN",
     )
 
     // Korean: single stray ASCII noise glued to Hangul edge (e.g. "|뭐야?", "l안녕", "안녕_")
@@ -76,28 +92,57 @@ object OcrTextSanitizer {
     }
 
     private fun fixSpanishInvertedExclamation(text: String): String {
-        val hasExclamation = text.contains('!')
-        return SPANISH_CLAUSE_START_I_REGEX.replace(text) { match ->
+        // Rule 1: Dotted capital 'İ' (U+0130, absent from Spanish) at word start -> '¡'
+        var result = SPANISH_DOTTED_I_REGEX.replace(text) { match ->
+            "${match.groupValues[1]}¡${match.groupValues[2]}"
+        }
+
+        // Rule 2: 'J'/'j' + consonant at word start (impossible in native Spanish) -> '¡'
+        result = SPANISH_J_CONSONANT_REGEX.replace(result) { match ->
+            val prefix = match.groupValues[1]
+            val rest = match.groupValues[2]
+            val fullUpper = "J${rest.uppercase()}"
+            if (fullUpper in VALID_SPANISH_PROTECTED_WORDS) {
+                match.value
+            } else {
+                "$prefix¡$rest"
+            }
+        }
+
+        // Rule 3: 'J'/'j'/'I'/'l'/'|' + Spanish dialogue starter or invalid I-prefix at clause start -> '¡'
+        val hasExclamation = result.contains('!')
+        result = SPANISH_CLAUSE_START_EXCL_REGEX.replace(result) { match ->
             val prefix = match.groupValues[1]
             val lead = match.groupValues[2]
             val rest = match.groupValues[3]
             val fullUpper = (lead + rest).uppercase()
+            val restUpper = rest.uppercase()
 
-            if (fullUpper in VALID_SPANISH_I_WORDS) {
+            if (fullUpper in VALID_SPANISH_PROTECTED_WORDS) {
                 match.value
             } else {
                 val isLowercaseLBeforeUpper = lead == "l" && rest.firstOrNull()?.isUpperCase() == true
+                val isDialogueStarter = restUpper in SPANISH_VOWEL_DIALOGUE_STARTERS &&
+                    (hasExclamation || prefix.isEmpty())
                 val bigram = fullUpper.take(2)
-                val matchesStructuralRule = isLowercaseLBeforeUpper ||
-                    (hasExclamation && (bigram in INVALID_SPANISH_I_PREFIXES || fullUpper in SPANISH_EXCLAMATORY_I_TOKENS))
+                val isInvalidIPrefix = hasExclamation &&
+                    (lead == "I" || lead == "l") &&
+                    (bigram in INVALID_SPANISH_I_PREFIXES || fullUpper in SPANISH_EXCLAMATORY_I_TOKENS)
 
-                if (matchesStructuralRule) {
+                if (isLowercaseLBeforeUpper || isDialogueStarter || isInvalidIPrefix) {
                     "$prefix¡$rest"
                 } else {
                     match.value
                 }
             }
         }
+
+        // Rule 4: Stray leading single quote/backtick without closing quote on an exclamatory clause -> '¡'
+        result = SPANISH_STRAY_LEADING_QUOTE_REGEX.replace(result) { match ->
+            "${match.groupValues[1]}¡${match.groupValues[2]}"
+        }
+
+        return result
     }
 
     private fun sanitizeKorean(rawText: String): String {

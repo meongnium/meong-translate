@@ -106,9 +106,10 @@ class OnnxPpOcrEngine(
                 val r = ((p ushr 16) and 0xFF) / 255f
                 val g = ((p ushr 8) and 0xFF) / 255f
                 val b = (p and 0xFF) / 255f
-                floatData[i] = (r - 0.485f) / 0.229f
+                // PaddleOCR / RapidOCR PP-OCRv5 expects OpenCV BGR channel order
+                floatData[i] = (b - 0.485f) / 0.229f
                 floatData[planeSize + i] = (g - 0.456f) / 0.224f
-                floatData[2 * planeSize + i] = (b - 0.406f) / 0.225f
+                floatData[2 * planeSize + i] = (r - 0.406f) / 0.225f
             }
 
             val shape = longArrayOf(1L, 3L, targetH.toLong(), targetW.toLong())
@@ -146,11 +147,12 @@ class OnnxPpOcrEngine(
         source: Bitmap,
         box: OcrDetectedBox,
     ): OcrDetectedBox? {
-        val margin = 3
-        val left = (box.left - margin).coerceIn(0, source.width - 1)
-        val top = (box.top - margin).coerceIn(0, source.height - 1)
-        val right = (box.right + margin).coerceIn(left + 1, source.width)
-        val bottom = (box.bottom + margin).coerceIn(top + 1, source.height)
+        val padX = max(8, (box.height * 0.18f).roundToInt())
+        val padY = max(4, (box.height * 0.10f).roundToInt())
+        val left = (box.left - padX).coerceIn(0, source.width - 1)
+        val top = (box.top - padY).coerceIn(0, source.height - 1)
+        val right = (box.right + padX).coerceIn(left + 1, source.width)
+        val bottom = (box.bottom + padY).coerceIn(top + 1, source.height)
         val cropW = (right - left).coerceAtLeast(1)
         val cropH = (bottom - top).coerceAtLeast(1)
 
@@ -164,25 +166,32 @@ class OnnxPpOcrEngine(
 
             val aspect = cropW.toFloat() / cropH.toFloat()
             val targetH = REC_INPUT_HEIGHT
-            val targetW = (targetH * aspect).roundToInt().coerceIn(16, REC_MAX_WIDTH)
-            val recBitmap = Bitmap.createScaledBitmap(crop, targetW, targetH, true).also { scaled = it }
+            val scaledW = (targetH * aspect).roundToInt().coerceIn(16, REC_MAX_WIDTH)
+            val tensorW = max(scaledW, targetH)
+            val recBitmap = Bitmap.createScaledBitmap(crop, scaledW, targetH, true).also { scaled = it }
 
-            val pixels = IntArray(targetW * targetH)
-            recBitmap.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+            val pixels = IntArray(scaledW * targetH)
+            recBitmap.getPixels(pixels, 0, scaledW, 0, 0, scaledW, targetH)
 
-            val planeSize = targetW * targetH
-            val floatData = FloatArray(3 * planeSize)
-            for (i in 0 until planeSize) {
-                val p = pixels[i]
-                val r = ((p ushr 16) and 0xFF) / 255f
-                val g = ((p ushr 8) and 0xFF) / 255f
-                val b = (p and 0xFF) / 255f
-                floatData[i] = (r - 0.5f) / 0.5f
-                floatData[planeSize + i] = (g - 0.5f) / 0.5f
-                floatData[2 * planeSize + i] = (b - 0.5f) / 0.5f
+            val planeSize = tensorW * targetH
+            val floatData = FloatArray(3 * planeSize) // Right-side padding stays 0.0f when scaledW < tensorW
+            for (y in 0 until targetH) {
+                val srcRow = y * scaledW
+                val dstRow = y * tensorW
+                for (x in 0 until scaledW) {
+                    val p = pixels[srcRow + x]
+                    val r = ((p ushr 16) and 0xFF) / 255f
+                    val g = ((p ushr 8) and 0xFF) / 255f
+                    val b = (p and 0xFF) / 255f
+                    val dstIdx = dstRow + x
+                    // PaddleOCR / RapidOCR PP-OCRv5 recognizer expects BGR in [-1, 1]
+                    floatData[dstIdx] = (b - 0.5f) / 0.5f
+                    floatData[planeSize + dstIdx] = (g - 0.5f) / 0.5f
+                    floatData[2 * planeSize + dstIdx] = (r - 0.5f) / 0.5f
+                }
             }
 
-            val shape = longArrayOf(1L, 3L, targetH.toLong(), targetW.toLong())
+            val shape = longArrayOf(1L, 3L, targetH.toLong(), tensorW.toLong())
             inputTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(floatData), shape)
             val inputName = session.inputNames.first()
             result = session.run(mapOf(inputName to inputTensor))
@@ -262,7 +271,11 @@ class OnnxPpOcrEngine(
             val file = modelManager.dictFile(script)
             if (!file.exists()) return@getOrPut emptyList()
             runCatching {
-                file.readLines(Charsets.UTF_8).map { it.trimEnd('\r', '\n') } + " "
+                val lines = file.readLines(Charsets.UTF_8)
+                    .map { it.trimEnd('\r', '\n') }
+                    .dropLastWhile { it.isEmpty() }
+                // Index 0 in CTC is blank; 1..N are dict lines; N+1 is trailing space token
+                lines + " "
             }.getOrDefault(emptyList())
         }
     }
@@ -292,7 +305,7 @@ class OnnxPpOcrEngine(
         private const val TAG = "ComicLiveTranslate"
         private const val DET_MAX_EDGE_PX = 960
         private const val REC_INPUT_HEIGHT = 48
-        private const val REC_MAX_WIDTH = 640
+        private const val REC_MAX_WIDTH = 1600
         private const val RECOGNITION_PARALLELISM = 3
     }
 }

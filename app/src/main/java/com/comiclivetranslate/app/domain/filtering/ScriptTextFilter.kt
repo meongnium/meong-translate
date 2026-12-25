@@ -21,6 +21,18 @@ object ScriptTextFilter {
         pattern = "(?:\\.net|\\.com|\\.org|\\.cc|\\.xyz|\\.io|\\.gg|\\.tv)\\b",
         option = RegexOption.IGNORE_CASE,
     )
+    private val SCANLATION_BANNER_REGEX = Regex(
+        pattern = "(?:lee\\s+antes\\s+en|leia\\s+antes\\s+em|read\\s+first\\s+at|read\\s+before|visita\\s+nuestr[ao])",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val SPACED_DOMAIN_REGEX = Regex(
+        pattern = "\\b[a-z0-9]{4,}\\s+(?:com|net|org|cc|xyz)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val LONG_WATERMARK_FRAGMENT_REGEX = Regex(
+        pattern = "(?:scan|ranlation|lation|toon|manga|manhwa|webtoon)",
+        option = RegexOption.IGNORE_CASE,
+    )
     private val CLOCK_REGEX = Regex("^\\d{1,2}:\\d{2}(:\\d{2})?(\\s?[AaPp][Mm])?$")
     private val PURE_NUMBERS_OR_SYMBOLS_REGEX = Regex("^[\\d\\s.,:%/+\\-_=|~•·!?¿¡@#$^&*()\\[\\]{}<>\"'`]+$")
     private val LATIN_WORD_REGEX = Regex("[a-záéíóúüñçãõâêîôûàèìòùëïœæ]+")
@@ -164,6 +176,15 @@ object ScriptTextFilter {
         romanceHits: Int,
         hasRomanceSpecific: Boolean,
     ): Boolean {
+        if (SCANLATION_BANNER_REGEX.containsMatchIn(text)) return true
+        if (SPACED_DOMAIN_REGEX.containsMatchIn(text)) return true
+        val tokens = text.split(Regex("\\s+"))
+        for (rawTok in tokens) {
+            val clean = rawTok.replace(Regex("[^A-Za-z0-9]"), "")
+            if (clean.length > 13 && LONG_WATERMARK_FRAGMENT_REGEX.containsMatchIn(clean)) {
+                return true
+            }
+        }
         val compact = text.lowercase().replace(Regex("[^a-z0-9.]"), "")
         if (WATERMARK_TLD_REGEX.containsMatchIn(compact)) return true
         if (WATERMARK_DOMAIN_OR_BRAND_REGEX.containsMatchIn(compact)) {

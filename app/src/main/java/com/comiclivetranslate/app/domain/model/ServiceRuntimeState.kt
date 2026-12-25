@@ -19,6 +19,7 @@ enum class PillStatus {
 @Immutable
 data class ScanDebugEntry(
     val rawOcr: String,
+    val sanitizedText: String = "",
     val translated: String,
 )
 

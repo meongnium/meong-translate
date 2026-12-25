@@ -76,6 +76,7 @@ class MlKitTranslationEngine(
             onnxModelManager?.isScriptReady(sourceLanguage.ocrScript) == true
 
         val activeOcr: OcrEngine = if (useSharp) sharpOcrEngine!! else fastOcrEngine
+        val engineDisplayLabel = if (useSharp) "Sharp OCR (ONNX)" else "Fast OCR (ML Kit)"
         val detectedBoxes = activeOcr.recognize(bitmap, sourceLanguage)
 
         ensureActive()
@@ -116,7 +117,7 @@ class MlKitTranslationEngine(
             Log.d(TAG, "OCR_FOUND_N engine=${activeOcr.label} raw=$rawCount filtered=0 clusters=0 lang=${sourceLanguage.code}")
             return@withContext TranslationFrameResult(
                 bubbles = emptyList(),
-                engineBadge = "${activeOcr.label} • ${formatLatency(elapsed)}",
+                engineBadge = "$engineDisplayLabel • ${formatLatency(elapsed)}",
                 debugEntries = emptyList(),
             )
         }
@@ -155,7 +156,7 @@ class MlKitTranslationEngine(
         )
         if (clusters.isEmpty()) {
             val elapsed = SystemClock.elapsedRealtime() - startMs
-            return@withContext TranslationFrameResult(emptyList(), "${activeOcr.label} • ${formatLatency(elapsed)}", emptyList())
+            return@withContext TranslationFrameResult(emptyList(), "$engineDisplayLabel • ${formatLatency(elapsed)}", emptyList())
         }
 
         val preparedTexts = clusters.map { cluster ->
@@ -240,7 +241,8 @@ class MlKitTranslationEngine(
                 )
                 debugEntries.add(
                     ScanDebugEntry(
-                        rawOcr = preparedTexts[index],
+                        rawOcr = cluster.combinedText,
+                        sanitizedText = preparedTexts[index],
                         translated = translated,
                     ),
                 )
@@ -251,7 +253,7 @@ class MlKitTranslationEngine(
         val badge = if (missingIndices.isEmpty() && results.isNotEmpty()) {
             "Cache • 0ms"
         } else {
-            "${activeOcr.label} • ${formatLatency(elapsedMs)}"
+            "$engineDisplayLabel • ${formatLatency(elapsedMs)}"
         }
 
         Log.d(TAG, "TRANSLATED_N count=${results.size} badge=$badge")

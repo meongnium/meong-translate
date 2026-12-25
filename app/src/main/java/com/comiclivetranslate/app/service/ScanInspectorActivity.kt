@@ -83,7 +83,11 @@ class ScanInspectorActivity : ComponentActivity() {
         val text = buildString {
             if (badge.isNotBlank()) appendLine("Engine: $badge")
             entries.forEachIndexed { idx, entry ->
-                appendLine("${idx + 1}. ${entry.rawOcr} -> ${entry.translated}")
+                appendLine("${idx + 1}. Raw OCR: ${entry.rawOcr}")
+                if (entry.sanitizedText.isNotBlank() && entry.sanitizedText != entry.rawOcr) {
+                    appendLine("   Sanitized: ${entry.sanitizedText}")
+                }
+                appendLine("   Translated: ${entry.translated}")
             }
         }.trim()
         if (text.isNotEmpty()) {
@@ -207,12 +211,19 @@ private fun ScanInspectorDialogContent(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = "${idx + 1}. ${entry.rawOcr}",
+                                text = "${idx + 1}. Raw OCR: ${entry.rawOcr}",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 12.sp,
                             )
+                            if (entry.sanitizedText.isNotBlank() && entry.sanitizedText != entry.rawOcr) {
+                                Text(
+                                    text = "Sanitized: ${entry.sanitizedText}",
+                                    color = Color(0xFF93C5FD),
+                                    fontSize = 12.sp,
+                                )
+                            }
                             Text(
-                                text = entry.translated,
+                                text = "Translated: ${entry.translated}",
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,

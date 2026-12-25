@@ -32,6 +32,30 @@ class OcrTextSanitizerTest {
     }
 
     @Test
+    fun `fixes real-world Spanish comic J, I, dotted I, and stray quote misreads before normalization`() {
+        fun prepareSpanish(raw: String): String {
+            val sanitized = OcrTextSanitizer.sanitize(raw, SourceLanguage.SPANISH)
+            return SpanishTextNormalizer.normalizeForTextTranslation(sanitized, SourceLanguage.SPANISH)
+        }
+
+        assertEquals(
+            "¡Eso no es cierto! ¡No estuvo tan bueno!",
+            prepareSpanish("JESO NO ES CIERTO! ¡NO ESTUVO TAN BUENO!"),
+        )
+        assertEquals("¡Eso no es cierto!", prepareSpanish("IESO NO ES CIERTO!"))
+        assertEquals("¡Deja de andar tan presumido!", prepareSpanish("JDEJA DE ANDAR TAN PRESUMIDO!"))
+        assertEquals("¡Qué ambiciosa eres!", prepareSpanish("JQUÉ AMBICIOSA ERES!"))
+        assertEquals("¡No otra vez...!", prepareSpanish("İNO OTRA VEZ...!"))
+        assertEquals("¡Aléjate!", prepareSpanish("'ALÉJATE!"))
+
+        // Valid Spanish J-words MUST NOT be corrupted
+        assertEquals("JESÚS", OcrTextSanitizer.sanitize("JESÚS", SourceLanguage.SPANISH))
+        assertEquals("JOVEN!", OcrTextSanitizer.sanitize("JOVEN!", SourceLanguage.SPANISH))
+        assertEquals("JUEGO!", OcrTextSanitizer.sanitize("JUEGO!", SourceLanguage.SPANISH))
+        assertEquals("JUNTO", OcrTextSanitizer.sanitize("JUNTO", SourceLanguage.SPANISH))
+    }
+
+    @Test
     fun `joins hyphenated words across line breaks including unicode dashes`() {
         assertEquals("MUCHACHO", OcrTextSanitizer.sanitize("MUCHA-\nCHO", SourceLanguage.SPANISH))
         assertEquals(
